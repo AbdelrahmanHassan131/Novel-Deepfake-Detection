@@ -59,8 +59,8 @@ HTML = """<!DOCTYPE html>
   <text x="416" y="167" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Blocks {5, 11, 17, 23} • r = 0 (304.5M Frozen)</text>
   <rect x="282" y="182" width="268" height="34" rx="8" fill="#dbeafe"/>
   <text x="416" y="204" text-anchor="middle" font-size="14" font-weight="700" fill="#1d4ed8">70.5% Weight on Middle Blocks 11 &amp; 17</text>
-  <text x="416" y="242" text-anchor="middle" font-size="13.8" fill="#334155">15.6× Lower EER vs. 1-Layer CLIP</text>
-  <text x="416" y="261" text-anchor="middle" font-size="13.8" font-weight="600" fill="#1e3a8a">+0.1942 StyleGAN1 ROC-AUC (0.9720)</text>
+  <text x="416" y="242" text-anchor="middle" font-size="13.5" fill="#334155">4.9× Lower EER vs. Matched 439K 1L MLP</text>
+  <text x="416" y="261" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1e3a8a">+0.1293 StyleGAN1 AUC (0.9720 vs. 0.8427)</text>
 
   <rect x="256" y="298" width="320" height="162" rx="14" fill="#fff7ed" stroke="#c2410c" stroke-width="2.2"/>
   <text x="416" y="330" text-anchor="middle" font-size="17" font-weight="700" fill="#9a3412">GPU 3-Level Haar Wavelet CNN</text>
@@ -109,8 +109,8 @@ HTML = """<!DOCTYPE html>
 
   <!-- Bottom Strip -->
   <rect x="24" y="486" width="1280" height="72" rx="12" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="664" y="517" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">
-    Standardized JPEG Q=85 Robustness: 1-layer CLIP drops −3.68 pp (RAW→Q85), while 4-layer CLIP + Wavelet fusion gains +1.69 to +1.84 pp
+  <text x="664" y="517" text-anchor="middle" font-size="14.8" font-weight="700" fill="#0f172a">
+    Standardized JPEG Q=85 Robustness: All 1-layer CLIP controls drop −2.88 to −3.68 pp (RAW→Q85); 4-layer CLIP + Wavelet gains +1.69 to +1.84 pp
   </text>
   <text x="664" y="542" text-anchor="middle" font-size="13.8" fill="#475569">
     Outperforms LateEnsemble by +14.9 pp on zero-shot StyleGAN1 • Candidly maps extreme-corruption boundaries (JPEG Q=30 &amp; Noise σ=10)
