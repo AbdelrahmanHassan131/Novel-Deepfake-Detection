@@ -1,0 +1,17 @@
+{
+  "EFFORT_128 (4L CLIP)": {
+    "silhouette": 0.6020567417144775,
+    "centroid_dist": 1.6576822996139526,
+    "fisher_ratio": 4.777839660644531
+  },
+  "WolterWavelet_128 (Freq)": {
+    "silhouette": 0.33944442868232727,
+    "centroid_dist": 0.9778454899787903,
+    "fisher_ratio": 2.133113384246826
+  },
+  "MHA_128 (Fused [CLS])": {
+    "silhouette": 0.6176068782806396,
+    "centroid_dist": 1.6750229597091675,
+    "fisher_ratio": 5.565232753753662
+  }
+}

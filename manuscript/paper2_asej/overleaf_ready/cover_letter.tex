@@ -1,0 +1,93 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=2.0cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{hyperref}
+
+\emergencystretch=2em
+\definecolor{navy}{RGB}{22,58,108}
+\definecolor{muted}{RGB}{100,116,139}
+\hypersetup{colorlinks=true,urlcolor=navy,linkcolor=navy}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{muted}Manuscript Submission to \textit{Ain Shams Engineering Journal} (Elsevier)}
+\fancyfoot[R]{\footnotesize\color{muted}Page \thepage\ of \pageref{LastPage}}
+
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+\sloppy
+
+\noindent
+\begin{minipage}[t]{0.58\textwidth}
+    {\Large\bfseries\color{navy}Ain Shams University}\\[2pt]
+    {\small\bfseries Computer and Systems Engineering Department}\\
+    {\small Faculty of Engineering, Cairo, Egypt}
+\end{minipage}%
+\hfill
+\begin{minipage}[t]{0.40\textwidth}
+    \raggedleft
+    {\small\today}\\[2pt]
+    {\small\bfseries\color{navy}Corresponding Author:}\\
+    {\small Abdelrahman Hassan}\\
+    {\small \texttt{2201662@eng.asu.edu.eg}}
+\end{minipage}
+
+\vspace{4pt}
+\noindent{\color{navy}\rule{\textwidth}{1.2pt}}
+\vspace{6pt}
+
+\noindent\textbf{To:} The Editor-in-Chief and Editorial Board\\
+\textbf{Journal:} \textit{Ain Shams Engineering Journal} (Elsevier)\\
+\textbf{Manuscript Title:} ``\textit{Cross-Paradigm Facial Synthetic-Image Detection via Frozen Multi-Layer Vision-Language Representations and Sample-Dependent Spectral Fusion}''\\
+\textbf{Article Type:} Full Length Article (Original Research)
+
+\vspace{4pt}
+\noindent Dear Editor-in-Chief and Members of the Editorial Board,
+
+We are pleased to submit our original research manuscript entitled ``\textbf{Cross-Paradigm Facial Synthetic-Image Detection via Frozen Multi-Layer Vision-Language Representations and Sample-Dependent Spectral Fusion},'' authored by \textbf{Abdelrahman Hassan}, \textbf{Ahmed Hassan}, and \textbf{Hossam Abdelmunim}, for consideration for publication in \textit{Ain Shams Engineering Journal}. To comply strictly with the journal's double-anonymized peer review policy, the anonymized manuscript (\texttt{main\_blinded.tex}), standalone Title Page (\texttt{title\_page.tex}), Highlights (\texttt{highlights.txt}), and Graphical Abstract (\texttt{graphical\_abstract.png}) are provided as separate submission files.
+
+\vspace{2pt}
+\noindent{\large\bfseries\color{navy}1.\ Significance and Scope Fit with \textit{Ain Shams Engineering Journal}}
+
+Detecting synthetic facial imagery across unseen generative paradigms---from diffusion text-to-image engines and face editors to diffusion swaps and StyleGAN1---remains a critical challenge in multimedia forensics and biometric security. Supervised CNN detectors often overfit seen generator statistics, whereas single-layer linear probes on frozen foundation encoders underutilize intermediate representations and degrade when file-format cues are standardized.
+
+Addressing the scope of \textit{Ain Shams Engineering Journal} in high-impact computer engineering and artificial intelligence systems, this manuscript introduces a decoupled two-stage foundation--spectral detection framework audited across six untouched unseen generators with zero target-domain threshold tuning:
+\begin{itemize}[leftmargin=1.4em,itemsep=3pt,topsep=3pt]
+    \item \textbf{Frozen Multi-Layer Vision-Language Forensic Expert (\texttt{EFFORT\_128}, $r=0$):} Tapping four intermediate blocks $\{5, 11, 17, 23\}$ of strictly frozen CLIP ViT-L/14 assigns \textbf{70.46\% of learned softmax layer weight to middle blocks} (Block 11: $38.36\%$; Block 17: $32.10\%$), cutting held-out EER by $15.6\times$ vs.\ the single-layer linear-probe baseline \texttt{UniversalFakeDetect} ($0.14\%$ vs.\ $2.19\%$) and improving zero-shot StyleGAN1 ROC-AUC by $+0.1942$ ($0.9720$ vs.\ $0.7778$).
+    \item \textbf{Held-Out Out-of-Sample Fusion with Near-Exact Capacity Controls:} Pairing frozen \texttt{EFFORT\_128} and GPU 3-level Haar wavelet-packet (\texttt{Wolter2021\_128}) embeddings reaches \textbf{99.87\%--99.90\%} accuracy ($0.05\%$--$0.06\%$ EER) on untouched \texttt{seen\_test} ($n=12,729$) and \textbf{99.84\%--99.91\%} on complete strictly native PNG-only controls. Across six held-out/unseen generators paired with unseen LFW images under standardized JPEG $Q=85$ (\texttt{LDM}, \texttt{SDXL\_Refine}, \texttt{DiffFace}, \texttt{Midjourney}, \texttt{Imagic}, and zero-shot \texttt{StyleGAN1} with zero GANs trained), compact 42K \texttt{GatedFusion} (\textbf{95.14\% $\pm$ 0.28\%}) matches static 107K \texttt{Fusion\_128} (\textbf{95.17\% $\pm$ 0.20\%}) with $2.5\times$ fewer parameters, while \texttt{MHA\_128} ($94.93\% \pm 0.08\%$) leads class-balanced calibration ($\text{ECE}=0.0755$) and Fisher separability ($5.57$)---surpassing \texttt{LateEnsemble} by $+14.86$ pp on unseen StyleGAN1 and demonstrating strong robustness to standardized JPEG $Q=85$ recompression.
+    \item \textbf{Zero-Overlap Fairness, Perturbation Limits, and Reconciled GPU Throughput:} We evaluate eight post-processing degradations plus clean RAW candidly, audit a strictly zero-overlap FairFace cohort ($n=2,869$, 0\% Phase 1 or Phase 2 overlap; $72\%$ lower racial FPR disparity vs.\ standalone CLIP), and reconcile batch-1 GPU latency via \texttt{torch.cuda.Event} and wall-clock profiling ($33.73\,$ms / $29.65$ FPS on NVIDIA L4; $68.54\,$ms / $14.6$ FPS on Tesla T4).
+\end{itemize}
+
+\vspace{2pt}
+\noindent{\large\bfseries\color{navy}2.\ Mandatory Elsevier Editorial Confirmations}
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt,topsep=2pt]
+    \item \textbf{Originality:} This manuscript is completely original, has not been published previously, and is not under consideration elsewhere.
+    \item \textbf{Author Approval \& Competing Interests:} All authors have read and approved the final manuscript and declare no competing financial or personal interests.
+    \item \textbf{Ethics, Data, and Code Availability:} Only publicly available academic benchmarks were analyzed (no human participants recruited). All code, model definitions, and verified JSON evaluation logs are archived on GitHub (\url{https://github.com/AbdelrahmanHassan131/Novel-Deepfake-Detection}) and Zenodo (\url{https://doi.org/10.5281/zenodo.24588787}), and anonymized in the blinded manuscript for peer review.
+\end{itemize}
+
+\vspace{4pt}
+\noindent Thank you for your time and consideration. We look forward to your editorial evaluation.
+
+\vspace{6pt}
+\noindent Sincerely,
+
+\vspace{4pt}
+\noindent\textbf{\color{navy}Abdelrahman Hassan} (\textit{Corresponding Author})\\
+On behalf of co-authors \textbf{Ahmed Hassan} and \textbf{Hossam Abdelmunim}\\
+Computer and Systems Engineering Department, Faculty of Engineering\\
+Ain Shams University, Cairo, Egypt\\
+Email: \texttt{2201662@eng.asu.edu.eg}
+
+\end{document}

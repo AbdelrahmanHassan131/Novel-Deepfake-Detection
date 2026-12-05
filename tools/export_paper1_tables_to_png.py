@@ -104,6 +104,12 @@ def latex_to_html(text: str, cite_map: dict[str, int]) -> str:
         e = expr
         # Protect escaped underscores first
         e = e.replace(r"\_", "\x03UND\x04")
+        e = e.replace(r"\Delta", "Δ")
+        e = e.replace(r"\tau", "τ")
+        e = e.replace(r"\alpha", "α")
+        e = e.replace(r"\gamma", "γ")
+        e = e.replace(r"\frac{1}{2}", "½")
+        e = e.replace(r"\,", " ")
         e = e.replace(r"\times", "×")
         e = e.replace(r"\to", "→")
         e = e.replace(r"\pm", "±")
@@ -114,6 +120,8 @@ def latex_to_html(text: str, cite_map: dict[str, int]) -> str:
         e = e.replace(r"\ge", "≥")
         e = e.replace(r"\approx", "≈")
         e = e.replace(r"\in", "∈")
+        e = replace_cmd(e, "boldsymbol", lambda v: f"\x05B\x06{v}\x05/B\x06")
+        e = replace_cmd(e, "operatorname", lambda v: f"\x05RM\x06{v}\x05/RM\x06")
 
         # Handle subscripts _{...} and _x BEFORE converting \text / \mathbf so nested \text in _{...} works
         # First convert \mathbf{...} and \text{...} using underscore-free sentinels
@@ -155,6 +163,15 @@ def latex_to_html(text: str, cite_map: dict[str, int]) -> str:
 
     # Text-mode LaTeX escapes
     s = s.replace(r"\ref{tab:stats_appendix}", "8")
+    s = s.replace(r"\ref{tab:related_comp}", "1")
+    s = s.replace(r"\ref{tab:arch}", "2")
+    s = s.replace(r"\ref{tab:seen}", "3")
+    s = s.replace(r"\ref{tab:unseen6}", "4")
+    s = s.replace(r"\ref{tab:raw_vs_q85}", "5")
+    s = s.replace(r"\ref{tab:perturb}", "6")
+    s = s.replace(r"\ref{tab:fair_lat}", "7")
+    s = s.replace(r"\ref{tab:stats}", "8")
+    s = s.replace(r"\,", " ")
     s = s.replace(r"\{", "{")
     s = s.replace(r"\}", "}")
     s = s.replace(r"\%", "%")
@@ -420,12 +437,19 @@ def render_html_to_png(browser: str, html_str: str, out_png: Path, win_w: int = 
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tex", type=Path, default=MAIN_TEX)
+    ap.add_argument("--out", type=Path, default=OUT_DIR)
+    args = ap.parse_args()
+    main_tex = args.tex
+    out_dir = args.out
     browser = find_browser()
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tex = MAIN_TEX.read_text(encoding="utf-8")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tex = main_tex.read_text(encoding="utf-8")
     cite_map = build_cite_map(tex)
     tables = re.findall(r"\\begin\{table\*?\}.*?\\end\{table\*?\}", tex, flags=re.S)
-    print(f"Found {len(tables)} tables in {MAIN_TEX.name}")
+    print(f"Found {len(tables)} tables in {main_tex}")
 
     for idx, tab_block in enumerate(tables, 1):
         cap_html, aligns, head_rows, data_rows = parse_tabular(tab_block, cite_map)
@@ -433,7 +457,7 @@ def main():
         # Sanity check: ensure zero unparsed LaTeX commands or sentinels remain
         bad = re.findall(r"\\multicolumn|@@|\x01|\x05", doc_html)
         assert not bad, f"Table {idx} has unparsed tokens: {bad}"
-        out_png = OUT_DIR / f"Table_{idx}.png"
+        out_png = out_dir / f"Table_{idx}.png"
         sz = render_html_to_png(browser, doc_html, out_png)
         print(f"Rendered {out_png.name}: {sz[0]}x{sz[1]} px (300 DPI)")
 

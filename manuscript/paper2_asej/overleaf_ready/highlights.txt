@@ -1,0 +1,7 @@
+Highlights
+
+- Frozen 4-layer CLIP assigns 70.5% of learned layer weight to middle ViT blocks.
+- Beats single-layer CLIP by 15.6x lower EER and +0.1942 StyleGAN1 ROC-AUC.
+- Dual-stream fusion reaches 95.14-95.17% 6-domain accuracy with zero GANs trained.
+- Multi-token attention leads balanced calibration (ECE 0.0755) and Fisher ratio.
+- Cuts zero-overlap FairFace race FPR gap by 72% and runs at 29.7 FPS on L4.
