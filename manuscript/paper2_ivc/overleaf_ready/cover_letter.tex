@@ -1,0 +1,93 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=2.0cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{hyperref}
+
+\emergencystretch=2em
+\definecolor{navy}{RGB}{22,58,108}
+\definecolor{muted}{RGB}{100,116,139}
+\hypersetup{colorlinks=true,urlcolor=navy,linkcolor=navy}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{muted}Manuscript Submission to \textit{Image and Vision Computing} (Elsevier)}
+\fancyfoot[R]{\footnotesize\color{muted}Page \thepage\ of \pageref{LastPage}}
+
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+\sloppy
+
+\noindent
+\begin{minipage}[t]{0.58\textwidth}
+    {\Large\bfseries\color{navy}Ain Shams University}\\[2pt]
+    {\small\bfseries Computer and Systems Engineering Department}\\
+    {\small Faculty of Engineering, Cairo, Egypt}
+\end{minipage}%
+\hfill
+\begin{minipage}[t]{0.40\textwidth}
+    \raggedleft
+    {\small\today}\\[2pt]
+    {\small\bfseries\color{navy}Corresponding Author:}\\
+    {\small Abdelrahman Hassan}\\
+    {\small \texttt{2201662@eng.asu.edu.eg}}
+\end{minipage}
+
+\vspace{4pt}
+\noindent{\color{navy}\rule{\textwidth}{1.2pt}}
+\vspace{6pt}
+
+\noindent\textbf{To:} The Editor-in-Chief and Editorial Board\\
+\textbf{Journal:} \textit{Image and Vision Computing} (Elsevier)\\
+\textbf{Manuscript Title:} ``\textit{Cross-Paradigm Facial Synthetic-Image Detection via Frozen Multi-Layer Vision-Language Representations and Sample-Dependent Spectral Fusion}''\\
+\textbf{Article Type:} Full Length Article (Original Research)
+
+\vspace{4pt}
+\noindent Dear Editor-in-Chief and Members of the Editorial Board,
+
+We are pleased to submit our original research manuscript entitled ``\textbf{Cross-Paradigm Facial Synthetic-Image Detection via Frozen Multi-Layer Vision-Language Representations and Sample-Dependent Spectral Fusion},'' authored by \textbf{Abdelrahman Hassan}, \textbf{Ahmed Hassan}, and \textbf{Hossam Abdelmunim}, for consideration for publication in \textit{Image and Vision Computing}. In accordance with the journal's single-anonymized review policy and Guide for Authors, we provide the complete manuscript (\texttt{main.tex}) with full author details, CRediT authorship statement, mandatory Elsevier declarations, and live public code/artifact links, accompanied by separate Highlights (\texttt{highlights.txt}) and Graphical Abstract (\texttt{graphical\_abstract.png}) files.
+
+\vspace{2pt}
+\noindent{\large\bfseries\color{navy}1.\ Significance and Scope Fit with \textit{Image and Vision Computing}}
+
+Detecting photorealistic synthetic facial imagery across unseen generative paradigms---from text-to-image diffusion and face editors to diffusion face swaps and StyleGAN1---remains a central open problem in computer vision, visual representation learning, and digital media forensics. Fine-tuned convolutional detectors often overfit generator-specific pixel statistics, whereas single-layer probes on frozen vision-language foundation encoders underutilize intermediate representations and degrade once file-format differences are removed via standardized JPEG recompression.
+
+Directly aligning with the scope of \textit{Image and Vision Computing} in visual feature representation, multimodal fusion, and image forensics, this study presents a decoupled still-image forensic architecture together with rigorous controlled ablations across a 556,082-image Leave-One-Generator-Out (LOGO) corpus (no GAN-generated synthetic training images) and six held-out/unseen generative domains with zero target-domain threshold tuning:
+\begin{itemize}[leftmargin=1.4em,itemsep=3pt,topsep=3pt]
+    \item \textbf{Primary Scientific Contribution --- Unconfounded 439K Isolation of Frozen Multi-Layer CLIP (\texttt{EFFORT\_128}, $r=0$):} Tapping four blocks $\{5, 11, 17, 23\}$ of strictly frozen CLIP ViT-L/14 (with SVD adaptation explicitly disabled, $r=0$) assigns \textbf{70.46\% of learned softmax layer weight to middle blocks} (Block 11: $38.36\%$; Block 17: $32.10\%$). On identical 439,222 training images, matched single-layer controls isolate intermediate blocks as the primary empirical driver: \texttt{EFFORT\_128} cuts \texttt{seen\_test} EER $4.9\times$ vs.\ a capacity- and contrastive-loss-matched Block-23 MLP ($0.14\%$ vs.\ $0.69\%$; $27.0\times$ vs.\ 439K \texttt{UniversalFakeDetect} at $3.78\%$), raises zero-shot StyleGAN1 ROC-AUC by $+0.1293$ ($0.9720$ vs.\ $0.8427$, vs.\ $0.5171$ for fine-tuned ResNet-50 \texttt{CNNDetection}), and flips RAW$\to$JPEG $Q=85$ degradation ($-2.88$ pp) into a gain ($+0.85$ pp).
+    \item \textbf{Counterfactual Zero-Leakage Audit \& Complementary Multimodal Fusion Controls:} Counterfactual Phase 1 epoch-selection verification confirms bit-for-bit identical specialist checkpoints without \texttt{seen\_test}, and held-out out-of-sample fusion pairing frozen \texttt{EFFORT\_128} with GPU 3-level Haar wavelet packets (\texttt{Wolter2021\_128}) achieves \textbf{99.87\%--99.91\%} accuracy ($0.06\%$--$0.07\%$ EER) identically on strictly zero-overlap \texttt{seen\_test\_clean} ($n=11,099$) and $99.79\%$--$99.83\%$ balanced accuracy on native PNG-only controls. Across six evaluated held-out/unseen generators paired with unseen LFW faces under JPEG $Q=85$ (\texttt{LDM}, \texttt{SDXL\_Refine}, \texttt{DiffFace}, \texttt{Midjourney}, \texttt{Imagic}, and zero-shot \texttt{StyleGAN1}), compact 42K \texttt{GatedFusion} (\textbf{95.14\% $\pm$ 0.28\%}) matches static 107K \texttt{Fusion\_128} (\textbf{95.17\% $\pm$ 0.20\%}) with $2.5\times$ fewer parameters, while modality-level attention \texttt{MHA\_128} ($94.93\% \pm 0.08\%$) leads uncalibrated balanced ECE ($0.0755$; $0.0482$ after validation-only temperature scaling) and Fisher separability ($5.57$), with non-overlapping external stratified bootstrap 95\% CIs confirming fusion gains on \texttt{DiffFace} and over \texttt{LateEnsemble}.
+    \item \textbf{Transparent Stress Testing, Preliminary Subgroup FPR Audit, and Reconciled GPU Latency:} We candidly document both strengths and failure modes across eight post-processing degradations, report a preliminary zero-overlap FairFace subgroup FPR audit ($n=2,869$; $72\%$ lower racial FPR disparity vs.\ standalone CLIP), and reconcile pre-resized batch-1 GPU latency ($33.73\,$ms / $29.65$ FPS on NVIDIA L4; $68.54\,$ms / $14.6$ FPS on Tesla T4).
+\end{itemize}
+
+\vspace{2pt}
+\noindent{\large\bfseries\color{navy}2.\ Mandatory Elsevier Editorial Confirmations}
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt,topsep=2pt]
+    \item \textbf{Originality:} This manuscript is completely original, has not been published previously, and is not under consideration elsewhere.
+    \item \textbf{Author Approval \& Competing Interests:} All authors have read and approved the final manuscript and declare no competing financial or personal interests.
+    \item \textbf{Ethics, Data, and Open Reproducibility:} Only publicly available academic benchmarks were analyzed (no human participants recruited). Complete PyTorch source code, model definitions, evaluation scripts, and verified JSON metric logs are publicly available on GitHub (\url{https://github.com/AbdelrahmanHassan131/Novel-Deepfake-Detection}) and archived on Zenodo (\url{https://doi.org/10.5281/zenodo.24588787}).
+\end{itemize}
+
+\vspace{4pt}
+\noindent Thank you for your time and consideration. We look forward to your editorial evaluation.
+
+\vspace{6pt}
+\noindent Sincerely,
+
+\vspace{4pt}
+\noindent\textbf{\color{navy}Abdelrahman Hassan} (\textit{Corresponding Author})\\
+On behalf of co-authors \textbf{Ahmed Hassan} and \textbf{Hossam Abdelmunim}\\
+Computer and Systems Engineering Department, Faculty of Engineering\\
+Ain Shams University, Cairo, Egypt\\
+Email: \texttt{2201662@eng.asu.edu.eg}
+
+\end{document}

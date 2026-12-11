@@ -1,0 +1,5 @@
+- Frozen 4-layer CLIP assigns 70.5% of learned layer weight to middle ViT blocks.
+- Cuts EER 4.9x and adds +0.1293 StyleGAN1 AUC vs. matched 439K 1-layer CLIP MLP.
+- Dual-stream fusion hits 95.14-95.17% 6-domain accuracy (no GAN training fakes).
+- MHA_128 leads uncalibrated ECE (0.0755; 0.0482 temp-scaled) and Fisher ratio.
+- Cuts zero-overlap FairFace race FPR gap by 72% and runs at 29.7 FPS on L4.

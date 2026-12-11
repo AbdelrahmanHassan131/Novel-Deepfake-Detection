@@ -1,0 +1,561 @@
+\documentclass[preprint,11pt]{elsarticle}
+
+\usepackage[margin=2.1cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{lineno}
+\usepackage{xurl}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+
+\journal{Image and Vision Computing}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Cross-Paradigm Facial Synthetic-Image Detection via Frozen Multi-Layer Vision-Language Representations and Sample-Dependent Spectral Fusion}
+
+
+
+\begin{abstract}
+Generalizing facial synthetic-image detectors across unseen generative paradigms---from text-to-image diffusion and face editors to diffusion swaps and StyleGAN1---remains an open forensic challenge. Fine-tuned CNNs often collapse out-of-family, whereas single-layer probes on frozen vision-language encoders underutilize intermediate features and degrade under JPEG standardization. We present a decoupled still-image forensic system uniting a frozen four-layer vision-language expert (\texttt{EFFORT\_128}, OpenAI CLIP ViT-L/14 blocks $\{5, 11, 17, 23\}$, SVD disabled $r=0$, 502K contrastive head) with a GPU three-level Haar wavelet-packet CNN (\texttt{Wolter2021\_128}, 192 sub-bands). Held-out 128-D embeddings train modality-level multi-head self-attention (\texttt{MHA\_128}) and lightweight gating (\texttt{GatedFusion}), audited against capacity-matched controls across a 556,082-image Leave-One-Generator-Out corpus with no GAN fakes. Our primary scientific finding isolates intermediate CLIP blocks (70.46\% weight on Blocks 11 and 17) as the key empirical driver on identical 439,222 training images: \texttt{EFFORT\_128} cuts \texttt{seen\_test} EER $4.9\times$ vs.\ a matched Block-23 MLP ($0.14\%$ vs.\ $0.69\%$; verified identically on zero-overlap \texttt{seen\_test\_clean}, $n=11,099$), boosts zero-shot StyleGAN1 AUC by $+0.1293$ ($0.9720$ vs.\ $0.8427$, vs.\ $0.5171$ for \texttt{CNNDetection}), and turns RAW$\to$JPEG $Q=85$ degradation ($-2.88$ pp) into a gain ($+0.85$ pp). As a complementary engineering contribution across six evaluated held-out/unseen generators vs.\ unseen LFW faces (JPEG $Q=85$), 42K \texttt{GatedFusion} ($95.14\% \pm 0.28\%$) matches 107K \texttt{Fusion\_128} ($95.17\% \pm 0.20\%$), while \texttt{MHA\_128} ($94.93\% \pm 0.08\%$) leads uncalibrated balanced ECE ($0.0755$; $0.0482$ temp-scaled) and Fisher separability ($5.57$). Preliminary zero-overlap FairFace FPR auditing ($n=2,869$), pre-resized batch-1 L4/T4 inference ($29.65$ / $14.6$ FPS), and severe-corruption limits are reported candidly.
+\end{abstract}
+
+\begin{keyword}
+Deepfake detection \sep Vision-language foundation models \sep CLIP intermediate representations \sep Wavelet packet decomposition \sep Multimodal feature fusion \sep Cross-generator generalization
+\end{keyword}
+
+\end{frontmatter}
+
+\linenumbers
+
+\section{Introduction}
+The rapid proliferation of photorealistic synthetic facial imagery---spanning unconditional pixel diffusion~\cite{ho2020ddpm,dhariwal2021adm,song2021ddim}, latent diffusion text-to-image engines~\cite{rombach2022ldm,podell2024sdxl}, commercial generators such as Midjourney, text-guided face editors~\cite{kawar2023imagic}, diffusion face swapping~\cite{zhao2023diffswap,kim2025diffface}, and style-based GANs~\cite{karras2019stylegan}---creates acute risks for biometric authentication and multimedia forensics. Although supervised convolutional neural networks (CNNs) routinely surpass 98\%--99\% accuracy within seen benchmarks~\cite{rossler2019ffpp,wang2020cnndetection}, performance frequently degrades sharply when detectors encounter unseen generative architectures, altered compression pipelines, or unconstrained photography~\cite{ricker2024diffusion,ojha2023ufd}.
+
+Two complementary bottlenecks underlie this fragility. First, end-to-end fine-tuning of spatial CNNs on a finite set of diffusion generators encourages overfitting to generator-specific pixel correlations, causing severe recall collapse on unseen synthesis families. Second, while strictly frozen vision-language foundation encoders such as OpenAI CLIP ViT-L/14~\cite{radford2021clip} preserve transferable natural-image structure~\cite{ojha2023ufd}, probing only the final semantic projection layer ignores intermediate transformer representations~\cite{koutlis2024rine}, degrades under standardized JPEG recompression, and underperforms frequency-domain models on localized diffusion face swaps.
+
+Conversely, frequency-domain convolutional networks operating on multi-level Wavelet Packet Decomposition (WPD)~\cite{wolter2022wavelet} isolate local blending boundaries and periodic upsampling traces even under heavy compression, yet suffer sharp recall drops on unseen StyleGAN1 imagery and additive sensor noise. Fixed logit averaging (\texttt{LateEnsemble}) cannot adapt when one stream fails out-of-distribution: when the wavelet expert fails on zero-shot StyleGAN1, static averaging pulls overall accuracy substantially below standalone CLIP.
+
+To address these complementary failure modes from a deployable multimedia-forensics and signal-processing engineering perspective, this study designs and systematically audits a decoupled two-stage cross-paradigm facial synthetic-image detector combining a \textbf{frozen four-layer vision-language expert (\texttt{EFFORT\_128}, $r=0$)} and a \textbf{GPU-accelerated three-level Haar wavelet-packet CNN (\texttt{Wolter2021\_128})}, integrated through two sample-dependent fusion heads---\textbf{three-token multi-head self-attention (\texttt{MHA\_128})} and \textbf{lightweight modality gating (\texttt{GatedFusion})}---benchmarked against near-exact parameter-matched non-attention controls. By separating multi-resolution wavelet sub-band extraction from frozen vision-language semantic probing and hiding host-side wavelet dispatch latency behind asynchronous GPU transformer execution, the architecture targets practical digital image authentication and biometric verification systems. Rather than claiming universal superiority for attention alone or video-level deepfake coverage, we focus strictly on still facial imagery and disentangle where multi-layer foundation features, wavelet spectra, attention, gating, and static fusion each contribute measurable value.
+
+Our principal scientific and engineering contributions are organized around a primary empirical finding (Contribution~1) and complementary system-level engineering audits (Contributions~2--4):
+\begin{enumerate}
+    \item \textbf{Primary Scientific Contribution --- Unconfounded 439K Empirical Isolation of Frozen Multi-Layer CLIP (\texttt{EFFORT\_128}, $r=0$):} Reusing the EFFORT implementation module~\cite{yan2025effort} strictly as a codebase while explicitly disabling its orthogonal SVD residual adaptation ($r=0$)---thereby evaluating a strictly frozen multi-layer CLIP forensic probe distinct from SVD-adapted EFFORT and extending RINE~\cite{koutlis2024rine} with forensic contrastive projection and capacity-/loss-matched 439K controls---our expert taps four blocks $\{5, 11, 17, 23\}$ of frozen CLIP ViT-L/14 (304.47M frozen params) with a 502,404-parameter projection head, assigning \textbf{70.46\% of learned layer weight to middle blocks} (Block 11: $38.36\%$; Block 17: $32.10\%$) vs.\ $16.55\%$ to Block 23. Controlled ablations trained on the \emph{exact same 439,222 images} (comparing 439K linear \texttt{UniversalFakeDetect}, a matched 496K single-layer Block-23 MLP with BCE only, and the exact capacity- and contrastive-loss-matched Block-23 MLP) isolate intermediate-block aggregation as the decisive empirical driver: adding intermediate blocks cuts \texttt{seen\_test} EER $4.9\times$ ($0.14\%$ vs.\ $0.69\%$; $27.0\times$ vs.\ 439K \texttt{UniversalFakeDetect} at $3.78\%$), lifts zero-shot StyleGAN1 ROC-AUC by $+0.1293$ ($0.9720$ vs.\ $0.8427$, cutting StyleGAN1 EER $2.75\times$: $8.90\%$ vs.\ $24.50\%$), and outperforms a fine-tuned ResNet-50 \texttt{CNNDetection} baseline trained on identical data ($0.5171$ StyleGAN1 AUC) by $+0.4549$ AUC.
+    \item \textbf{Complementary Engineering Contribution --- Decoupled Out-of-Sample Spectral Fusion with Parameter-Matched Controls:} Training strictly on held-out out-of-sample frozen expert embeddings ($58,103$ images excluded from Phase 1), we compare \texttt{MHA\_128} (199,425 params) and \texttt{GatedFusion} (41,987 params) against three near-exact parameter-matched non-attention controls within 0.7\% of \texttt{MHA\_128} (\texttt{ConcatMatchedMLP}, \texttt{NoAttnFFN}, \texttt{LinearMix}), static \texttt{Fusion\_128}, and \texttt{LateEnsemble} across four Phase 2 seeds with counterfactual zero-leakage verification ($n=11,099$), cluster bootstrap 95\% CIs, external 6-domain stratified bootstrap 95\% CIs, and exploratory Holm--Bonferroni tests. Rather than claiming universal accuracy superiority for attention, this clarifies distinct deployment trade-offs: compact 42K \texttt{GatedFusion} ($95.14\% \pm 0.28\%$) matches the top 107K static MLP \texttt{Fusion\_128} ($95.17\% \pm 0.20\%$) with $2.5\times$ fewer parameters and interpretable routing, while \texttt{MHA\_128} ($94.93\% \pm 0.08\%$) achieves the best uncalibrated class-balanced calibration ($\text{ECE}=0.0755$, reduced to $0.0482$ via validation-only temperature scaling), tightest seed stability among adaptive heads, and highest Fisher separability ($5.57$).
+    \item \textbf{Six-Domain Zero-Shot Evaluation and Standardized JPEG Recompression Audit:} Evaluated at fixed uncalibrated threshold $\tau=0.0$ against 1,000 unseen LFW images across six held-out/unseen generators (two quarantined LOGO generators---\texttt{SDXL\_Refine} and \texttt{DiffFace}---and four strictly untouched external zero-shot generators---\texttt{LDM}, \texttt{Midjourney}, \texttt{Imagic}, and zero-shot \texttt{StyleGAN1} with no GAN-generated synthetic training images), \emph{every} single-layer CLIP variant drops $-2.88$ to $-3.68$ percentage points once raw format cues are removed via standardized JPEG $Q=85$ (regardless of training-set size, MLP capacity, or contrastive loss), whereas four-layer \texttt{EFFORT\_128} ($+0.85$ pp) and dual-stream fusion ($+1.69$ to $+1.84$ pp) improve and surpass \texttt{LateEnsemble} by $+14.86$ pp in accuracy ($+30.85$ pp in Fake Recall) on zero-shot StyleGAN1.
+    \item \textbf{Transparent Robustness, Preliminary Zero-Overlap Subgroup FPR Audit, and Reconciled GPU Latency:} Across eight post-processing degradations plus one clean reference, we show learned fusion leads at moderate-to-strong JPEG ($Q=70, 50$, reaching $99.4\%$ / $1.0000$ AUC) and mild blur ($\sigma=1.0$), while candidly documenting that \texttt{LateEnsemble} leads on four severe/high-blur conditions and standalone specialists remain strongest at extreme JPEG $Q=30$ and unseen noise $\sigma=10$. On a strictly zero-overlap FairFace cohort ($n=2,869$, 0\% Phase 1 or Phase 2 overlap), our preliminary authentic-image subgroup audit shows fusion reduces overall CLIP FPR by $60\%$--$73\%$ and measured racial FPR disparity by $72\%$ ($1.34\% \to 0.38\%$), while reconciled CUDA-event and wall-clock profiling verifies $33.73\,$ms ($29.65$ FPS) on NVIDIA L4 and $68.54\,$ms ($14.6$ FPS) on Tesla T4 for pre-resized batch-1 GPU inference (excluding disk I/O and face detection).
+\end{enumerate}
+
+\section{Related Work}
+
+\subsection{Supervised CNN Detectors and Frozen Vision-Language Forensics}
+Early facial forgery detectors fine-tuned convolutional backbones such as Xception~\cite{rossler2019ffpp}, MesoNet~\cite{afchar2018mesonet}, and augmented ResNet-50~\cite{wang2020cnndetection}. Subsequent evaluations across diffusion models~\cite{ricker2024diffusion} revealed severe cross-paradigm drops when CNNs trained on one synthesis family are tested on another. Ojha et al.~\cite{ojha2023ufd} (\texttt{UniversalFakeDetect}) addressed generator overfitting by training a linear probe over strictly frozen CLIP ViT-L/14~\cite{radford2021clip} embeddings. Recent foundation-based studies introduced diffusion reconstruction contrastive training (DRCT~\cite{chen2024drct}), intermediate ViT block aggregation (RINE~\cite{koutlis2024rine}), orthogonal subspace decomposition (EFFORT~\cite{yan2025effort}), and semantic decoupling~\cite{ye2024decoupling,yan2023ucf}. However, RGB-only foundation probes can still overlook localized high-frequency blending seams in diffusion face swaps under lossy compression.
+
+\subsection{Frequency Forensics, Hybrid Fusion, and Positioning}
+Spectral forensic detectors exploit discrete cosine transforms, Fourier power spectra~\cite{frank2020leveraging}, and multi-level Wavelet Packet Decomposition~\cite{wolter2022wavelet}, which preserves both spatial layout and fine frequency sub-bands. Recent spatial--frequency hybrid networks---including FAViT~\cite{alkishri2026favit} (frequency-aware Vision Transformer with bidirectional cross-attention), LGF-Net~\cite{pandey2026lgfnet} (learnable Gabor filters with gated cross-modal fusion), and FreqDebias~\cite{kashiani2025freqdebias} (consistency-driven frequency debiasing)---demonstrate growing interest in adaptive multimodal forensics. Table~\ref{tab:related_comp} groups prior methods into directly evaluated baselines, published architectural comparisons (literature context, not experimentally re-implemented), and our proposed framework. Unlike end-to-end spatial--frequency architectures such as FAViT~\cite{alkishri2026favit}, LGF-Net~\cite{pandey2026lgfnet}, and FreqDebias~\cite{kashiani2025freqdebias}---where joint backpropagation can couple spatial and spectral branches to dataset-specific shortcuts and prevents isolating fusion-head contributions from backbone updates---our framework decouples specialist representation learning from fusion optimization. Specifically, we freeze an intermediate-layer CLIP expert ($r=0$) alongside an independently trained GPU Haar wavelet-packet CNN, train fusion heads strictly out-of-sample on held-out embeddings, audit attention against near-exact parameter-matched non-attention controls, and evaluate zero-shot transfer across six held-out/unseen generators including StyleGAN1 with no GAN-generated synthetic training images. Because~\cite{alkishri2026favit,pandey2026lgfnet,kashiani2025freqdebias} are not re-implemented on our 556K corpus, Table~\ref{tab:related_comp} provides an architectural and protocol-level positioning rather than a direct numerical comparison.
+
+\begin{table}[tbp]
+\centering
+\caption{Methodological positioning grouped into directly evaluated baselines, published architectural comparisons (literature context only; not re-implemented experimentally), and the proposed framework.}
+\label{tab:related_comp}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Method} & \textbf{RGB Backbone} & \textbf{Frequency Branch} & \textbf{Adaptive Fusion} & \textbf{Out-of-Sample Fusion} & \textbf{Zero-Shot Unseen GAN Audit} \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Directly Evaluated Baselines (Benchmarked on Identical Splits in Tables~\ref{tab:seen}--\ref{tab:fair_lat})}} \\
+CNNDetection (\texttt{Wang2020\_128}) \cite{wang2020cnndetection} & Fine-tuned ResNet-50 & None & None & N/A & Yes (StyleGAN1, 0 GANs) \\
+Wavelet-Packets (\texttt{Wolter2021\_128}) \cite{wolter2022wavelet} & None & 3-Level Haar WPD CNN & None & N/A & Yes (StyleGAN1, 0 GANs) \\
+\texttt{UniversalFakeDetect} (1L CLIP, 58K \& 439K) \cite{ojha2023ufd} & Frozen CLIP (Final Layer) & None & None & N/A & Yes (StyleGAN1, 0 GANs) \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Published Architectural Comparisons (Literature Context; Not Re-Implemented Here)}} \\
+RINE \cite{koutlis2024rine} & Frozen CLIP (Multi-Layer) & None & Layer Weighting & N/A & Cross-generator (RGB only) \\
+FAViT \cite{alkishri2026favit} & Vision Transformer & Frequency-Aware ViT & Cross-Attention & End-to-End & Reported in \cite{alkishri2026favit} \\
+LGF-Net \cite{pandey2026lgfnet} & Spatial CNN & Learnable Gabor Filters & Gated Fusion & End-to-End & Reported in \cite{pandey2026lgfnet} \\
+FreqDebias \cite{kashiani2025freqdebias} & Spatial Backbone & Frequency Debiasing & Consistency Head & End-to-End & Reported in \cite{kashiani2025freqdebias} \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Proposed Framework}} \\
+\textbf{Ours (\texttt{EFFORT\_128} + \texttt{Wolter2021\_128})} & \textbf{Frozen 4-Layer CLIP ($r=0$)} & \textbf{GPU 3-Level Haar WPD} & \textbf{MHA + Gating + Controls} & \textbf{Yes (Held-Out)} & \textbf{Yes (StyleGAN1, 0 GANs)} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Proposed Methodology}
+Figure~\ref{fig:architecture} illustrates our two-stage decoupled framework, and Table~\ref{tab:arch} reports exact per-component parameter counts across all frozen experts and trainable fusion heads.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_architecture.png}
+\caption{Decoupled two-stage architecture uniting the frozen 4-layer CLIP ViT-L/14 expert (\texttt{EFFORT\_128}, $r=0$, tapping Blocks 5, 11, 17, and 23 via learned softmax weights) and the GPU 3-level Haar wavelet-packet CNN (\texttt{Wolter2021\_128}) into held-out out-of-sample \texttt{MHA\_128}, \texttt{GatedFusion}, and near-exact capacity-matched controls. Reported summary metrics reflect four-seed means (Table~\ref{tab:unseen6}) and zero-overlap FairFace auditing (Table~\ref{tab:fair_lat}).}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Phase 1A: Frozen Multi-Layer Vision-Language Expert (\texttt{EFFORT\_128}, $r=0$)}
+We implement our foundation branch within the \texttt{EFFORT} architectural module~\cite{yan2025effort} while explicitly fixing its orthogonal SVD residual adaptation rank to $r=0$; architecturally, this yields a strictly frozen multi-layer CLIP probe akin to RINE~\cite{koutlis2024rine} rather than an SVD-adapted backbone, retaining the \texttt{EFFORT\_128} identifier for codebase reproducibility. Given a bicubic-resized, OpenAI CLIP-normalized RGB face image $\mathbf{I} \in \mathbb{R}^{3 \times 224 \times 224}$, we pass $\mathbf{I}$ through the strictly frozen 24-block CLIP ViT-L/14 visual encoder ($\theta_{\text{CLIP}}$, 304,471,808 frozen parameters). Forward hooks capture the $[\text{CLS}]$ token $\mathbf{c}_l \in \mathbb{R}^{1024}$ from four evenly spaced transformer blocks $l \in \mathcal{L} = \{5, 11, 17, 23\}$ (layers 6, 12, 18, and 24 of 24). Each token is layer-normalized and aggregated via learnable softmax weights $\boldsymbol{\alpha} = \operatorname{Softmax}(\boldsymbol{\gamma}) \in \Delta^3$, then concatenated with the normalized final CLIP projection $\mathbf{f}_{\text{final}} \in \mathbb{R}^{768}$:
+\begin{equation}
+\mathbf{f}_{\text{multi}} = \sum_{l \in \mathcal{L}} \alpha_l \operatorname{LN}_l(\mathbf{c}_l) \in \mathbb{R}^{1024}, \qquad
+\mathbf{u} = \left[\mathbf{f}_{\text{multi}} \,\|\, \operatorname{LN}_{\text{final}}(\mathbf{f}_{\text{final}})\right] \in \mathbb{R}^{1792}.
+\label{eq:effort_multi}
+\end{equation}
+A lightweight forensic projection head maps $\mathbf{u}$ to a 128-D embedding $\mathbf{x}_s \in \mathbb{R}^{128}$ (502,404 trainable parameters excluding the temporary 129-parameter linear classifier $\hat{y} = \mathbf{w}_s^\top \operatorname{Drop}_{0.4}(\mathbf{x}_s) + b_s$ used only during Phase 1):
+\begin{equation}
+\mathbf{x}_s = \operatorname{LN}_{128}\!\left(\mathbf{W}_2 \operatorname{Drop}_{0.4}\!\left(\operatorname{GELU}\!\left(\operatorname{LN}_{256}(\mathbf{W}_1 \mathbf{u} + \mathbf{b}_1)\right)\right) + \mathbf{b}_2\right) \in \mathbb{R}^{128}.
+\label{eq:effort_proj}
+\end{equation}
+Phase 1 optimizes $\boldsymbol{\gamma}$, the projection head, and the temporary linear classifier via a convex combination of label-smoothed binary cross-entropy ($s=0.05$, smoothing hard labels $y \in \{0,1\}$ to $\tilde{y} = y(1-2s)+s$) and an $L_2$-normalized Euclidean margin-contrastive loss ($\lambda_c = 0.2$, $m_+=0.0$, $m_-=1.0$):
+\begin{equation}
+\mathcal{L}_{\text{EFFORT}} = (1 - \lambda_c)\,\mathcal{L}_{\text{BCE}}^{(s=0.05)}(y, \hat{y}) + \lambda_c\,\mathcal{L}_{\text{contrastive}}(\hat{\mathbf{x}}_s, y), \qquad \hat{\mathbf{x}}_s = \mathbf{x}_s / \|\mathbf{x}_s\|_2.
+\label{eq:effort_loss}
+\end{equation}
+For a mini-batch of $B$ unit-normalized embeddings $\{\hat{\mathbf{x}}_{s,i}\}_{i=1}^B$, let $d_{ij} = \|\hat{\mathbf{x}}_{s,i} - \hat{\mathbf{x}}_{s,j}\|_2$ denote the unsquared Euclidean distance over all upper-triangular pairs $(i < j)$, and define the active positive- and negative-violation sets $\mathcal{P}_+ = \{(i<j): y_i = y_j,\; d_{ij} > m_+\}$ and $\mathcal{P}_- = \{(i<j): y_i \neq y_j,\; d_{ij} < m_-\}$. The margin-contrastive term averages non-zero violations in FP32:
+\begin{equation}
+\mathcal{L}_{\text{contrastive}}(\hat{\mathbf{x}}_s, y) = \frac{1}{\max(1,|\mathcal{P}_+|)} \sum_{(i,j)\in\mathcal{P}_+} (d_{ij} - m_+) + \frac{1}{\max(1,|\mathcal{P}_-|)} \sum_{(i,j)\in\mathcal{P}_-} (m_- - d_{ij}),
+\label{eq:margin_contrastive}
+\end{equation}
+contributing $0$ for either term when its active violation set is empty. After Phase 1 convergence, all \texttt{EFFORT\_128} weights are strictly frozen in evaluation mode.
+
+\subsection{Phase 1B: GPU Three-Level Haar Wavelet-Packet Expert (\texttt{Wolter2021\_128})}
+In parallel, the bilinear-resized RGB tensor $\mathbf{I}_{255} \in [0, 255]^{3 \times 224 \times 224}$ (obtained via $256$-pixel bilinear resize followed by $224\times 224$ center crop, avoiding bicubic overshoot/ringing in high-frequency Haar sub-bands while CLIP uses OpenAI's official bicubic $224\times 224$ preprocessing) undergoes a differentiable three-level 2D orthogonal Haar (\texttt{db1}) Wavelet Packet Decomposition on GPU with reflection padding, generating $3 \times 4^3 = 192$ spatial-frequency sub-bands at $28 \times 28$ resolution (the identifier \texttt{Wolter2021\_128} follows the 2021 preprint naming of~\cite{wolter2022wavelet}). Signed logarithmic scaling $\tilde{C} = \operatorname{sign}(C)\log(1 + \lvert C \rvert)$ compresses heavy-tailed sub-band amplitudes while preserving coefficient polarity. Four sequential blocks ($\text{Conv}_{3\times 3} \to \text{BN} \to \text{ReLU} \to \text{MaxPool}_{2\times 2}$) progress channels $192 \to 64 \to 128 \to 256 \to 512$, followed by global average pooling and a 128-D bottleneck $\mathbf{x}_f = \operatorname{ReLU}(\mathbf{W}_f \mathbf{h}_f + \mathbf{b}_f) \in \mathbb{R}^{128}$ ($1,727,424$ frozen parameters; Phase 1 dropout $0.5$ before the temporary classifier).
+
+\subsection{Phase 2: Sample-Dependent Modality-Level Attention (\texttt{MHA\_128}), Modality Gating, and Controls}
+Given frozen paired embeddings $(\mathbf{x}_s, \mathbf{x}_f) \in \mathbb{R}^{128} \times \mathbb{R}^{128}$, we perform \emph{three-token modality-level self-attention} (distinct from patch-level spatial cross-attention in end-to-end vision transformers such as FAViT~\cite{alkishri2026favit}) by constructing a three-token sequence $\mathbf{H}_0 \in \mathbb{R}^{3 \times 128}$ ($L=3$) that avoids single-token softmax degeneracy ($T=1 \implies \operatorname{Softmax}\equiv 1$):
+\begin{equation}
+\mathbf{H}_0 = \begin{bmatrix} \mathbf{x}_{\text{cls}} \\ \operatorname{LN}_s(\mathbf{x}_s)^\top \\ \operatorname{LN}_f(\mathbf{x}_f)^\top \end{bmatrix} + \mathbf{E}_{\text{type}} \in \mathbb{R}^{3 \times 128},
+\label{eq:mha_seq}
+\end{equation}
+where $\mathbf{x}_{\text{cls}} \in \mathbb{R}^{1 \times 128}$ is a learnable aggregation token and $\mathbf{E}_{\text{type}} \in \mathbb{R}^{3 \times 128}$ provides learnable modality-type embeddings. Four-head self-attention ($N_{\text{heads}}=4$, $D_k=32$) produces per-head attention matrices $\boldsymbol{\alpha}^{(h)} = \operatorname{Softmax}(\mathbf{Q}^{(h)}\mathbf{K}^{(h)\top}/\sqrt{D_k}) \in \mathbb{R}^{3\times 3}$ whose $[\text{CLS}]$ query row sums to unity across all three keys ($\alpha_{\text{cls}} + \alpha_s + \alpha_f = 1.0$). Post-residual LayerNorm and a GELU FFN ($128 \to 512 \to 128$, dropout $0.2$) refine the sequence before linear classification on $\mathbf{H}_{2,\text{cls}}$ (199,425 trainable parameters):
+\begin{align}
+\mathbf{H}_1 &= \operatorname{LN}_1\!\left(\mathbf{H}_0 + \operatorname{MHA}(\mathbf{H}_0)\right), \label{eq:mha_h1}\\
+\mathbf{H}_2 &= \operatorname{LN}_2\!\left(\mathbf{H}_1 + \operatorname{FFN}(\mathbf{H}_1)\right), \qquad \hat{y} = \mathbf{w}_{\text{cls}}^\top \mathbf{H}_{2,\text{cls}}^\top + b_{\text{cls}}. \label{eq:mha_h2}
+\end{align}
+
+To disentangle sample-dependent attention from gating and parameter capacity, we evaluate six controlled alternatives on identical frozen $(\mathbf{x}_s, \mathbf{x}_f)$ inputs---including three near-exact parameter-matched non-attention controls within 0.7\% of \texttt{MHA\_128}:
+\begin{itemize}
+    \item \textbf{\texttt{GatedFusion} (41,987 params):} Computes explicit two-way sample-dependent modality weights $\mathbf{g} = \operatorname{Softmax}(\operatorname{MLP}_{\text{gate}}([\operatorname{LN}_s(\mathbf{x}_s)\,\|\,\operatorname{LN}_f(\mathbf{x}_f)])) \in \Delta^1$ ($g_s + g_f = 1.0$), forms $\mathbf{z} = g_s \operatorname{LN}_s(\mathbf{x}_s) + g_f \operatorname{LN}_f(\mathbf{x}_f)$, and classifies via $\text{MLP}(128 \to 64 \to 1)$.
+    \item \textbf{\texttt{ConcatMatchedMLP} (198,017 params; $0.993\times$):} Near-exact parameter-matched pure-MLP control ($256 \to 384 \to 256 \to 1$, GELU, dropout $0.2$).
+    \item \textbf{\texttt{NoAttnFFN} (198,657 params; $0.996\times$):} Direct affine projection $\mathbf{W}[\operatorname{LN}_s(\mathbf{x}_s)\|\operatorname{LN}_f(\mathbf{x}_f)]+\mathbf{b}$ ($256 \to 128$) + matched residual FFN ($128 \to 640 \to 128$).
+    \item \textbf{\texttt{LinearMix} (198,785 params; $0.997\times$):} Fixed linear cross-mixing without softmax + matched FFN ($128 \to 512 \to 128$).
+    \item \textbf{\texttt{Fusion\_128} (107,009 params):} Static multi-layer concatenation MLP ($256 \to 256 \to 128 \to 64 \to 1$).
+    \item \textbf{\texttt{LateEnsemble} (0 params):} Fixed equal-weight pre-sigmoid logit averaging $\frac{1}{2}(\hat{y}_s + \hat{y}_f)$ combining the frozen Phase 1 linear-classifier logits of \texttt{EFFORT\_128} ($\hat{y}_s$) and \texttt{Wolter2021\_128} ($\hat{y}_f$).
+\end{itemize}
+
+\begin{table}[tbp]
+\centering
+\caption{Exact component-level parameter counts across Phase 1 frozen experts, the single-layer CLIP baseline (\texttt{UniversalFakeDetect}), and all Phase 2 fusion heads (three near-exact parameter-matched controls lie within 0.7\% of \texttt{MHA\_128}).}
+\label{tab:arch}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llcr@{}}
+\toprule
+\textbf{Module / Architecture} & \textbf{Architectural Specification} & \textbf{Output Shape} & \textbf{Parameters} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Phase 1: Frozen Specialist Experts (Strictly Frozen in Phase 2)}} \\
+CLIP ViT-L/14 Visual Encoder (frozen) & 24 ViT blocks, $r=0$, taps $\{5,11,17,23\}$ + final 768-D & $1 \times 1792$ & 304,471,808 \\
+\texttt{EFFORT\_128} Forensic Head (new) & $4\times\text{LN}(1024)+\boldsymbol{\gamma}(4)+\text{LN}(768)+1792\to 256\to 128$ & $1 \times 128$ & 502,404 \\
+\texttt{Wolter2021\_128} Frequency Expert & GPU 3-level Haar WPD ($192\times 28\times 28$) + 4-block CNN $\to 128$ & $1 \times 128$ & 1,727,424 \\
+\texttt{UniversalFakeDetect} (1-Layer CLIP \cite{ojha2023ufd}) & Frozen final 768-D $L_2$-normalized CLIP + $\text{Linear}(768\to 1)$ & $1 \times 1$ & 769 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Phase 2: Held-Out Out-of-Sample Fusion Heads (Trained on Identical Frozen 128-D Pairs)}} \\
+\textbf{\texttt{MHA\_128} (\texttt{TokenAttentionFusion})} & $[\text{CLS},\text{LN}(\mathbf{x}_s),\text{LN}(\mathbf{x}_f)]$, 4-head SA ($L=3$), FFN $128\to 512\to 128$ & $1 \times 1$ & \textbf{199,425} \\
+\textbf{\texttt{GatedFusion} (Sample-Dependent)} & $\text{Gate}(256\to 128\to 2, \text{Softmax}) + \text{MLP}(128\to 64\to 1)$ & $1 \times 1$ & \textbf{41,987} \\
+\texttt{ConcatMatchedMLP} ($0.993\times$) & $\operatorname{LN}_s\|\operatorname{LN}_f \to 384 \to 256 \to 1$ (GELU, Drop 0.2) & $1 \times 1$ & 198,017 \\
+\texttt{NoAttnFFN} ($0.996\times$) & $\text{Linear}(256\to 128) + \text{ResFFN}(128\to 640\to 128)\to 1$ & $1 \times 1$ & 198,657 \\
+\texttt{LinearMix} ($0.997\times$) & Fixed linear cross-mix + $\text{FFN}(128\to 512\to 128)\to 1$ & $1 \times 1$ & 198,785 \\
+\texttt{Fusion\_128} (Original Concat) & $\text{Concat}(256) \to 256 \to 128 \to 64 \to 1$ & $1 \times 1$ & 107,009 \\
+\texttt{LateEnsemble} (0.5 / 0.5) & Equal-weight pre-sigmoid logit average $\frac{1}{2}(\hat{y}_s + \hat{y}_f)$ & $1 \times 1$ & 0 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Experimental Protocol, Dataset Accounting, and Six-Domain Benchmark}
+
+\subsection{Complete 556,082-Image Dataset Accounting and Leakage-Free LOGO Split}
+All Phase 1 experts are trained on our leakage-audited \texttt{DatasetMultiDomainClean\_v2} corpus totaling \textbf{556,082 verified facial images} ($278,041$ authentic and $278,041$ synthetic), itemized per source and per split in Table~\ref{tab:dataset_splits}:
+\begin{itemize}
+    \item \textbf{Authentic Pool (278,041 images; 234,611 train + 43,430 val):} Four native high-resolution datasets---FairFace~\cite{karkkainen2021fairface} (86,744 train PNG / 9,430 val PNG), CelebA~\cite{liu2015celeba} (80,000 train JPG / 20,000 val JPG), FFHQ-256~\cite{karras2019stylegan} (56,000 train PNG / 14,000 val PNG), and UTKFace~\cite{zhang2017utkface} (11,867 train PNG)---providing a 65.9\% PNG / 34.1\% JPG authentic training mix that removes binary codec shortcuts.
+    \item \textbf{Synthetic Pool (278,041 images; 234,611 train + 43,430 val across 15 diffusion generators, 0 GANs):} Four pixel-diffusion and face-swap subsets---ADM~\cite{dhariwal2021adm}, DDPM~\cite{ho2020ddpm}, DDIM~\cite{song2021ddim}, and DiffSwap~\cite{zhao2023diffswap}---packaged within the public Zenodo multi-generator benchmark distribution titled \textit{DiffFace -- part1/part2}~\cite{chen2024diffface1,chen2024diffface2} (distinct from the Kim et al.~\cite{kim2025diffface} \texttt{DiffFace} face-swap model), plus 11 extended editing, face-swapping, image-to-image, and text-to-image diffusion generators (CoDiff, cycle\_diff, DCFace, \texttt{DiffFace}~\cite{kim2025diffface}, DreamBooth, FreeDoM\_I, FreeDoM\_T, HPS, LoRA, SDXL, \texttt{SDXL\_Refine}).
+    \item \textbf{Exact 556,082-Image Partition Accounting:} Under our Leave-One-Generator-Out (LOGO) protocol, \texttt{SDXL\_Refine} (15,000 train + 2,500 val) and \texttt{DiffFace} (15,000 train + 1,152 val) are completely quarantined from training. Thus, the full 556,082 corpus decomposes exhaustively as: \textbf{439,222 active Phase 1 training images} (234,611 real + 204,611 seen-generator fake) + \textbf{30,000 quarantined LOGO training fakes} (unused in training) + \textbf{83,208 active seen-validation images} (partitioned below into Phase 2 splits) + \textbf{3,652 LOGO unseen validation fakes} (reserved strictly for external LOGO evaluation) $= \mathbf{556,082}$ images with zero unaccounted samples.
+\end{itemize}
+
+\begin{table}[tbp]
+\centering
+\caption{Complete per-source and per-generator partition accounting of the 556,082-image \texttt{DatasetMultiDomainClean\_v2} corpus (4 authentic sources, 15 diffusion generators, 0 GAN synthetic generators), plus external zero-shot cohorts. \texttt{CleanST} denotes the strictly zero-overlap \texttt{seen\_test\_clean} subset ($n=11,099$) excluding all $1,630$ Phase 1 validation-selection images.}
+\label{tab:dataset_splits}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+\textbf{Class} & \textbf{Source / Generator (Codec)} & \textbf{P1 Train} & \textbf{LOGO Q-Tr} & \textbf{Fus Train} & \textbf{Fus Dev} & \textbf{SeenTest} & \textbf{CleanST (0\% Ov)} & \textbf{LOGO Val} & \textbf{Total} \\
+\midrule
+Real & CelebA (JPG) \cite{liu2015celeba} & 80,000 & 0 & 14,000 & 3,000 & 3,000 & 2,641 & 0 & 100,000 \\
+Real & FairFace (PNG) \cite{karkkainen2021fairface} & 86,744 & 0 & 6,601 & 1,414 & 1,415 & 1,059 & 0 & 96,174 \\
+Real & FFHQ-256 (PNG) \cite{karras2019stylegan} & 56,000 & 0 & 9,800 & 2,100 & 2,100 & 1,747 & 0 & 70,000 \\
+Real & UTKFace (PNG) \cite{zhang2017utkface} & 11,867 & 0 & 0 & 0 & 0 & 0 & 0 & 11,867 \\
+\midrule
+Fake & ADM / DDIM / DDPM / DiffSwap (4$\times$25K) & 80,000 & 0 & 14,000 & 3,000 & 3,000 & 2,718 & 0 & 100,000 \\
+Fake & CoDiff / DCFace / DreamBooth / HPS / SDXL / cycle\_diff & 90,000 & 0 & 10,390 & 2,232 & 2,378 & 2,173 & 0 & 105,000 \\
+Fake & FreeDoM\_T / FreeDoM\_I / LoRA & 34,611 & 0 & 3,312 & 630 & 836 & 761 & 0 & 39,389 \\
+Fake & \texttt{SDXL\_Refine} (LOGO Holdout) & 0 & 15,000 & 0 & 0 & 0 & 0 & 2,500 & 17,500 \\
+Fake & \texttt{DiffFace} \cite{kim2025diffface} (LOGO Holdout) & 0 & 15,000 & 0 & 0 & 0 & 0 & 1,152 & 16,152 \\
+\midrule
+\textbf{Total} & \textbf{Internal Corpus (4 Real + 15 Diffusion Gens)} & \textbf{439,222} & \textbf{30,000} & \textbf{58,103} & \textbf{12,376} & \textbf{12,729} & \textbf{11,099} & \textbf{3,652} & \textbf{556,082} \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Strictly Untouched External Evaluation Cohorts (0\% Overlap with Phase 1 or Phase 2):} LFW Real ($1,000$) \cite{huang2008lfw}; external generators LDM ($1,000$), Midjourney ($1,000$), Imagic ($1,000$), StyleGAN1 ($1,000$); external FairFace validation tail $\text{idx}\ge 9,500$ ($1,454$).} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Identity Grouping, Out-of-Sample Phase 2 Protocol, and Six Unseen Domains}
+Train/validation separation followed official split boundaries for CelebA, FairFace, FFHQ, and synthetic generator repositories, with automated cross-generator identity deduplication on all synthetic sets carrying explicit identity IDs (\texttt{fake\_identity\_overlap = 0}, \texttt{real\_identity\_overlap = 0} over annotated IDs). Within the 83,208 out-of-sample seen-validation images excluded from Phase 1 training, we grouped samples by source-provided identity IDs where available (falling back to unique sample IDs for sources such as FFHQ and FairFace that do not distribute subject-ID metadata; we note transparently that while this prevents file-level overlap, biometric face-recognition clustering was not applied to detect potential unannotated same-person duplicates across splits) and performed a deterministic stratified 70\% / 15\% / 15\% partition into \texttt{fusion\_train} ($n=58,103$), \texttt{fusion\_dev} ($n=12,376$, checkpoint selection only), and Phase-2-held-out \texttt{seen\_test} ($n=12,729$: 6,515 real, 6,214 fake). Because Phase 2 fits on a single held-out out-of-sample split rather than multi-fold $K$-fold cross-fitting, we refer to this protocol precisely as \emph{out-of-sample fusion training on held-out specialist representations}. Phase 1 checkpoints were selected prior to Phase 2 by highest scalar epoch ROC-AUC (over 3 epochs for \texttt{EFFORT\_128} and 5 epochs for \texttt{Wolter2021\_128}) on a balanced LOGO validation subset drawn from the held-out validation pool prior to Phase 2 partitioning; no Phase 1 gradient updates ever touched any validation image, and Phase 2 training/checkpoint selection (\texttt{fusion\_train} / \texttt{fusion\_dev}) never accessed \texttt{seen\_test} or any external benchmark.
+
+To guarantee controlled parity across architectures, frozen 128-D embeddings for clean and forensic-augmented views of \texttt{fusion\_train} (yielding $116,206$ paired embeddings) alongside clean views of \texttt{fusion\_dev}, \texttt{seen\_test}, and all external benchmarks were extracted \emph{once} in FP32 from the fixed Phase 1 checkpoints, ensuring every fusion architecture trained on the exact same samples and augmentations across four independent Phase 2 seeds $\{42, 100, 2024, 3407\}$ (25 epochs, AdamW, $\text{lr}=3\times 10^{-4}$, weight decay $10^{-3}$, cosine schedule, batch size 256, label smoothing $s=0.05$, modality dropout $p=0.15$).
+
+\paragraph{Phase 1 Training Configuration, Counterfactual Zero-Leakage Audit, and Reproducibility Stack}
+Both Phase 1 specialists were trained once (seed 42) on the exact same 439,222 active LOGO training images with class-balanced sampling on a single NVIDIA L4 GPU (BF16 automatic mixed precision for training, FP32 validation), selecting \texttt{best.pth} by highest ROC-AUC on a balanced LOGO validation subset ($7,304$ real + $7,304$ fake $= 14,608$ images, comprising all $3,652$ quarantined \texttt{SDXL\_Refine}/\texttt{DiffFace} validation fakes plus $3,652$ seen-generator validation fakes sampled from the 83,208 seen-validation pool). Exact sample-level matching against \texttt{seen\_test} ($n=12,729$) confirms that precisely $1,630$ images ($12.81\%$) appeared in this Phase 1 validation subset (with zero gradient exposure), leaving \textbf{$n=11,099$ strictly zero-overlap \texttt{seen\_test\_clean} images} ($5,447$ real, $5,652$ fake; 0\% overlap with Phase 1 training, Phase 1 checkpoint selection, Phase 2 training, or Phase 2 checkpoint selection). Crucially, a \textbf{counterfactual Phase 1 epoch-selection verification} re-evaluating every saved epoch checkpoint on the strictly \texttt{seen\_test}-excluded validation set ($\text{dev}\setminus\texttt{seen\_test}$, $n=12,978$) and on the pure unseen LOGO validation subset ($n=9,888$, zero \texttt{seen\_test} images) selects the \emph{exact same bit-for-bit winning checkpoints} for both experts: \texttt{model\_epoch\_3.pth} for \texttt{EFFORT\_128} ($\text{dev}\setminus\texttt{seen\_test}$ AUC $0.999583$ vs.\ $0.999098$ Ep.\ 1 and $0.999362$ Ep.\ 2; pure unseen LOGO AUC $0.999259$) and \texttt{model\_epoch\_4.pth} for \texttt{Wolter2021\_128} ($\text{dev}\setminus\texttt{seen\_test}$ AUC $0.995880$ vs.\ $0.980610$--$0.994532$ across Epochs 1--3 and 5; pure unseen LOGO AUC $0.994408$). Thus, removing \texttt{seen\_test} from Phase 1 model selection yields mathematically identical specialist checkpoints and zero selection-leakage effect. All experiments ran under Python~3.13, PyTorch~2.14.1+cu130 (CUDA~13.0, cuDNN~92801), \texttt{torchvision}~0.29.1, \texttt{PyWavelets}~1.8.0, \texttt{pytorch-wavelets}~1.3.0, \texttt{scikit-learn}~1.6.1, \texttt{scipy}~1.16.3, OpenCV~4.14.0, and OpenAI CLIP (commit \texttt{a1d0717}) with fixed random seeds across splits, training, and bootstrap resampling:
+\begin{itemize}
+    \item \textbf{\texttt{EFFORT\_128} (Phase 1A):} AdamW ($\text{lr}=2\times 10^{-4}$, weight decay $0.02$, cosine schedule, batch size 64, 3 epochs, $\sim 75\,$min total on L4), optimizing Eq.~(\ref{eq:effort_loss}) with symmetric \texttt{clip\_forensic\_v1} augmentations: random square crop (scale $[0.75, 1.0]$ of $\min(w,h)$) with bandwidth harmonization ($p=0.60$, intermediate square resolution drawn from $\{160, 178, 192, 208, 224\}$), downscale--upscale resampling ($p=0.35$, scale $\in [0.55, 1.0]$), mild brightness/contrast/color jitter ($p=0.30$, $[0.85, 1.15]$), Gaussian blur ($p=0.35$, $\sigma \in [0.1, 2.0]$), JPEG recompression ($p=0.80$, $Q \in \{50, 60, 70, 75, 80, 85, 90, 95\}$ via OpenCV/PIL), and horizontal flip ($p=0.50$).
+    \item \textbf{\texttt{Wolter2021\_128} (Phase 1B):} Adam ($\text{lr}=5\times 10^{-4}$, weight decay $10^{-4}$, cosine schedule, batch size 128, 5 epochs, $\sim 18\,$min total on L4), optimizing binary cross-entropy with matching symmetric forensic degradations (scale-and-crop $256 \to 224$, JPEG $p=0.80$ with $Q \in \{50,\dots,95\}$, Gaussian blur $p=0.35$ with $\sigma \in [0.1, 2.0]$, downscale--upscale $p=0.35$ with scale $\in [0.55, 1.0]$).
+    \item \textbf{\texttt{Wang2020\_128} (\texttt{CNNDetection} ResNet-50 Baseline~\cite{wang2020cnndetection}):} ImageNet-pretrained ResNet-50 with a 128-D bottleneck head (23.77M trainable parameters) fine-tuned end-to-end on the exact same 439,222 active LOGO training images with identical symmetric forensic augmentations (\texttt{jpg\_prob}=0.8, \texttt{blur\_prob}=0.35, \texttt{downscale\_prob}=0.35), AdamW, cosine LR, BF16 AMP, and LOGO-dev ROC-AUC selection (seed 42).
+    \item \textbf{Matched 439K Single-Layer CLIP Controls (Zero-Confound Ablation):} To cleanly separate training-set size, projection-head capacity, contrastive supervision, and intermediate-layer aggregation, we trained three single-layer frozen CLIP ViT-L/14 controls simultaneously in a single shared 3-epoch pass over the \emph{exact same 439,222 active LOGO training images} with identical class-balanced sampling, batch size 64, \texttt{clip\_forensic\_v1} augmentations, cosine schedule, and seed 42: (i)~\texttt{UniversalFakeDetect\_439K} (769-parameter linear probe over $L_2$-normalized final 768-D CLIP features, AdamW $\text{lr}=10^{-3}$, weight decay $10^{-2}$, BCE loss), (ii)~\texttt{SingleLayerCLIP\_502K\_BCE} (final Block 23 $[\text{CLS}]$ 1024-D concatenated with final 768-D into the exact same $1792\to 256\to 128\to 1$ MLP architecture, 496,385 trainable parameters, AdamW $\text{lr}=2\times 10^{-4}$, weight decay $0.02$, label-smoothed BCE $s=0.05$ only), and (iii)~\texttt{SingleLayerCLIP\_502K\_Cont} (identical 496,385-parameter Block-23 MLP trained with the exact \texttt{EFFORT\_128} objective Eq.~(\ref{eq:effort_loss}), $\lambda_c=0.2$, $m_+=0.0$, $m_-=1.0$). For backward traceability, we also report the held-out 58K-trained \texttt{UniversalFakeDetect} linear probe ($116,206$ clean+augmented \texttt{fusion\_train} embeddings, 15 epochs, batch size 512).
+    \item \textbf{Phase 2 Forensic-Augmented View:} The cached augmented copy of \texttt{fusion\_train} applies bilinear downscale--upscale ($p=0.35$, scale $\in [0.55, 0.95]$), Gaussian blur ($p=0.35$, radius $\in [0.3, 1.8]$), and JPEG recompression ($p=0.80$, $Q \in \{50, 60, 70, 75, 80, 85, 90, 95\}$). Consequently, in the Table~\ref{tab:perturb} stress test, JPEG $Q\in\{90,70,50\}$, blur $\sigma\in\{1.0,2.0\}$, and $0.5\times$ downscaling lie near or inside the training augmentation support, whereas severe JPEG $Q=30$ and additive Gaussian noise $\sigma=10$ are \emph{strictly unseen} degradations.
+\end{itemize}
+No external face detector or landmark alignment is applied at test time; all benchmark crops are center-square-cropped (when non-square) and resized directly via each stream's deterministic evaluation transform (bicubic $224\times 224$ for CLIP; bilinear $256 \to 224$ center crop for wavelets).
+
+For zero-tuning cross-paradigm evaluation ($\tau=0.0$, $p=0.5$), we pair \textbf{1,000 unseen LFW facial images}~\cite{huang2008lfw} against 1,000 synthetic images from each of \textbf{six held-out/unseen generators}: two training-held-out, validation-informed LOGO generators---(1) \texttt{SDXL\_Refine} (generator-level holdout; base \texttt{SDXL} appears in training) and (2) \texttt{DiffFace} (unseen diffusion face-swapper)---and four \emph{strictly untouched external zero-shot generators} never accessed during training or checkpoint selection---(3) \texttt{LDM}~\cite{rombach2022ldm,ricker2024diffusion}, (4) \texttt{Midjourney}~\cite{midjourney2023}, (5) \texttt{Imagic}~\cite{kawar2023imagic}, and (6) \texttt{StyleGAN1} (\textit{140k Real-and-Fake Faces}~\cite{karras2019stylegan,xhlulu2020faces140k}; no GAN-generated synthetic images in training, while noting that StyleGAN1's authentic training source FFHQ appears in our authentic training pool as discussed in Section~\ref{sec:discussion}). All six pairwise evaluations share the same 1,000 unseen LFW authentic reference images for controlled generator-to-generator comparability; accordingly, we report \textbf{class-balanced per-domain and macro-averaged six-domain metrics} (including class-balanced macro-averaged 15-bin ECE) as our primary external metrics, while clearly disclosing the 1:6 class ratio whenever pooled curves over all 7,000 images are visualized.
+
+\section{Experimental Results and Analysis}
+
+\subsection{Learned Multi-Layer CLIP Aggregation Weights and Held-Out Phase 2 Convergence}
+Figure~\ref{fig:layer_conv}(a) displays the learned softmax aggregation weights $\boldsymbol{\alpha}$ in \texttt{EFFORT\_128}. The model assigns \textbf{70.46\% of its normalized layer weight to the two middle transformer blocks}---\textbf{38.36\% to Block 11} (Layer 12/24) and \textbf{32.10\% to Block 17} (Layer 18/24)---compared with $16.55\%$ on the final semantic block (Block 23) and $12.99\%$ on early Block 5. While softmax weights quantify learned aggregation emphasis rather than a causal leave-one-block-out ablation, this middle-layer concentration aligns with the large empirical margin of four-layer \texttt{EFFORT\_128} over single-layer final-block \texttt{UniversalFakeDetect} documented below.
+
+Figure~\ref{fig:layer_conv}(b) shows out-of-sample training and clean \texttt{fusion\_dev} BCE loss over 25 epochs (seed 42). Training loss stays higher ($\approx 0.22$) because optimization applies label smoothing ($s=0.05$, cross-entropy floor $\approx 0.199$), modality dropout ($0.15$), and forensic augmentations, whereas \texttt{fusion\_dev} is evaluated cleanly on hard $\{0,1\}$ targets. \texttt{MHA\_128} reaches the lowest and smoothest validation BCE loss ($\approx 0.048$ vs.\ $\approx 0.056$--$0.060$ for \texttt{GatedFusion} and \texttt{ConcatMatchedMLP}).
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_layer_weights_and_convergence.png}
+\caption{(a) Learned softmax aggregation weights across frozen CLIP ViT-L/14 blocks $\{5, 11, 17, 23\}$ in \texttt{EFFORT\_128} ($r=0$), assigning $70.46\%$ weight to middle Blocks 11 and 17. (b) Held-out Phase 2 training (dashed, smoothed + augmented) and clean \texttt{fusion\_dev} (solid) BCE convergence curves over 25 epochs (seed 42).}
+\label{fig:layer_conv}
+\end{figure}
+
+\subsection{Phase-2-Held-Out \texttt{seen\_test} Performance and Complete Strictly Native PNG-Only Control}
+Table~\ref{tab:seen} summarizes programmatically audited metrics on Phase-2-held-out \texttt{seen\_test} ($n=12,729$) and the strictly native PNG-only same-pipeline control ($n=9,729$: $3,515$ FairFace/FFHQ PNG reals vs.\ $6,214$ PNG fakes) across all evaluated baselines, 439K single-layer controls, and fusion models:
+\begin{enumerate}
+    \item \textbf{Unconfounded 439K Isolation of Four-Layer CLIP Aggregation:} Across models trained on the exact same 439,222 active LOGO images, expanding single-layer linear \texttt{UniversalFakeDetect\_439K} ($95.11\%$, $3.78\%$ EER) to a matched 496K Block-23 MLP (\texttt{SingleLayerCLIP\_502K\_BCE} / \texttt{\_Cont}) improves \texttt{seen\_test} accuracy to $99.14\%$--$99.19\%$ ($0.66\%$--$0.69\%$ EER), while adding intermediate CLIP blocks $\{5,11,17,23\}$ (\texttt{EFFORT\_128}) cuts \texttt{seen\_test} EER a further \textbf{4.9$\times$} ($0.69\% \to 0.14\%$, $99.87\%$ Acc; $27.0\times$ lower than 439K linear \texttt{UniversalFakeDetect} and $8.1\times$ lower than fine-tuned ResNet-50 \texttt{Wang2020\_128} at $1.14\%$ EER / $98.73\%$ Acc).
+    \item \textbf{Dual-Stream Fusion, Strictly Zero-Overlap Verification (\texttt{seen\_test\_clean}), and PNG-Only Balanced Accuracy:} All six learned fusion heads lower \texttt{seen\_test} EER from $0.14\%$ to \textbf{0.05\%--0.06\%}. Crucially, excluding all $1,630$ Phase-1-dev overlap rows to evaluate strictly on the \textbf{$n=11,099$ zero-overlap \texttt{seen\_test\_clean} split} leaves every model unchanged within $\le 0.01$ pp (seed 42: \texttt{EFFORT\_128} $99.86\%$ / $0.14\%$ EER; \texttt{MHA\_128} $99.88\%$ / $0.07\%$ EER / Brier $0.0027$; \texttt{GatedFusion} $99.89\%$ / $0.07\%$ EER; \texttt{Fusion\_128} $99.89\%$ / $0.07\%$ EER; \texttt{LinearMix} $99.91\%$ / $0.07\%$ EER; full clean cluster 95\% CIs in Table~\ref{tab:stats}). On the strictly native PNG-only control ($n=9,729$: $3,515$ FairFace/FFHQ PNG reals [$36.1\%$] vs.\ $6,214$ PNG fakes [$63.9\%$]; fewer authentic images remain because CelebA reals are native JPEG), all learned fusion heads reach \textbf{99.84\%--99.91\%} raw accuracy ($0.08\%$--$0.11\%$ EER), and to rule out class-imbalance distortion we verify that \textbf{class-balanced PNG-only accuracy agrees within $0.04$--$0.05$ pp} (\texttt{MHA\_128}: $99.83\%$ balanced vs.\ $99.87\%$ raw; \texttt{GatedFusion} and \texttt{Fusion\_128}: $99.81\%$ vs.\ $99.86\%$; \texttt{EFFORT\_128}: $99.81\%$ vs.\ $99.85\%$; \texttt{Wolter2021\_128}: $97.16\%$ vs.\ $96.95\%$), confirming zero reliance on PNG-vs-JPEG shortcuts. Specifically, \texttt{MHA\_128} attains $99.88\% \pm 0.01\%$ \texttt{seen\_test} accuracy ($0.06\%$ EER; 14 errors out of 12,729 images: $\text{TN}=6,504$, $\text{FP}=11$, $\text{FN}=3$, $\text{TP}=6,211$).
+    \item \textbf{Honest Near-Exact Capacity-Matched Comparison:} Across four seeds, all capacity-matched fusion heads converge to virtually indistinguishable \texttt{seen\_test} accuracy ($99.87\%$--$99.90\%$, exploratory Holm $p > 0.44$; Table~\ref{tab:stats}). Notably, \texttt{LinearMix} records the highest single-seed PNG-only accuracy ($99.91\%$, Brier $0.0026$) and lowest \texttt{seen\_test} Brier ($0.0026$, closely followed by \texttt{NoAttnFFN} at $0.0027$ and \texttt{MHA\_128} at $0.0028$). Exploratory paired tests indicate lower \texttt{seen\_test} Brier for \texttt{MHA\_128} ($0.0028$) relative to \texttt{GatedFusion} ($0.0034$), \texttt{ConcatMatchedMLP} ($0.0035$), and \texttt{Fusion\_128} ($0.0033$), while statistically tying \texttt{NoAttnFFN} and \texttt{LinearMix} ($p_{\text{Holm}}=1.000$).
+\end{enumerate}
+
+\begin{table}[tbp]
+\centering
+\caption{Programmatically verified evaluation on Phase-2-held-out \texttt{seen\_test} ($n=12,729$: 6,515 Real, 6,214 Fake) and the complete strictly native PNG-only same-pipeline control ($n=9,729$: 3,515 PNG reals vs.\ 6,214 PNG fakes, seed 42), including fine-tuned \texttt{Wang2020\_128} (\texttt{CNNDetection}) and three matched 439K single-layer CLIP controls. Fusion rows report 4-seed Mean $\pm$ SD alongside exact seed-42 confusion counts (\texttt{TN/FP/FN/TP}); see Table~\ref{tab:stats} for all 4 individual seeds and cluster 95\% CIs.}
+\label{tab:seen}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Seen Acc (\%)} & \textbf{AUC} & \textbf{EER (\%)} & \textbf{Brier} & \textbf{ECE} & \textbf{Seed-42 CM (TN/FP/FN/TP)} & \textbf{PNG Acc (\%)} & \textbf{PNG EER / Brier} \\
+\midrule
+\texttt{Wang2020\_128} (ResNet-50, 439K) & 98.73 & 0.9995 & 1.14 & 0.0128 & 0.0577 & 6485 / 30 / 132 / 6082 & 98.45 & 1.22\% / 0.0154 \\
+\texttt{UniversalFakeDetect} (1L, 58K) & 97.59 & 0.9973 & 2.19 & 0.0242 & 0.0575 & 6440 / 75 / 232 / 5982 & 97.28 & 2.25\% / 0.0260 \\
+\texttt{UniversalFakeDetect\_439K} (1L Lin) & 95.11 & 0.9942 & 3.78 & 0.0396 & 0.0643 & 5998 / 517 / 106 / 6108 & 97.13 & 3.04\% / 0.0245 \\
+\texttt{SingleLayerCLIP\_502K\_BCE} (B23, 439K) & 99.19 & 0.9997 & 0.66 & 0.0079 & 0.0476 & 6441 / 74 / 29 / 6185 & 99.32 & 0.66\% / 0.0070 \\
+\texttt{SingleLayerCLIP\_502K\_Cont} (B23, 439K) & 99.14 & 0.9997 & 0.69 & 0.0090 & 0.0522 & 6431 / 84 / 26 / 6188 & 99.27 & 0.73\% / 0.0080 \\
+\texttt{Wolter2021\_128} (Freq, 439K) & 97.56 & 0.9976 & 2.40 & 0.0184 & \textbf{0.0112} & 6428 / 87 / 224 / 5990 & 96.95 & 2.87\% / 0.0230 \\
+\texttt{EFFORT\_128} (4L CLIP, 439K) & 99.87 & \textbf{1.0000} & 0.14 & 0.0037 & 0.0520 & 6502 / 13 / 4 / 6210 & 99.85 & 0.20\% / 0.0039 \\
+\texttt{LateEnsemble} (0.5 / 0.5) & 99.65 & 0.9999 & 0.29 & 0.0047 & 0.0211 & 6503 / 12 / 33 / 6181 & 99.55 & 0.37\% / 0.0058 \\
+\midrule
+\textbf{\texttt{MHA\_128} (TokenAttn)} & 99.88$\pm$0.01 & \textbf{1.0000} & 0.06$\pm$0.01 & 0.0028 & 0.0451 & 6504 / 11 / 3 / 6211 & 99.87 & \textbf{0.08\%} / 0.0028 \\
+\textbf{\texttt{GatedFusion} (Sample)} & 99.88$\pm$0.02 & \textbf{1.0000} & 0.06$\pm$0.00 & 0.0034 & 0.0514 & 6503 / 12 / 2 / 6212 & 99.86 & 0.10\% / 0.0034 \\
+\texttt{ConcatMatchedMLP} & 99.87$\pm$0.01 & \textbf{1.0000} & 0.06$\pm$0.00 & 0.0035 & 0.0522 & 6501 / 14 / 3 / 6211 & 99.84 & 0.11\% / 0.0036 \\
+\texttt{NoAttnFFN} & 99.89$\pm$0.01 & \textbf{1.0000} & 0.06$\pm$0.00 & 0.0027 & 0.0440 & 6502 / 13 / 3 / 6211 & 99.85 & \textbf{0.08\%} / 0.0027 \\
+\texttt{LinearMix} & \textbf{99.90$\pm$0.03} & \textbf{1.0000} & 0.06$\pm$0.01 & \textbf{0.0026} & 0.0448 & \textbf{6508 / 7} / 3 / 6211 & \textbf{99.91} & \textbf{0.08\% / 0.0026} \\
+\texttt{Fusion\_128} (Orig) & 99.89$\pm$0.01 & \textbf{1.0000} & \textbf{0.05$\pm$0.00} & 0.0033 & 0.0499 & 6502 / 13 / \textbf{1 / 6213} & 99.86 & \textbf{0.08\%} / 0.0035 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Six-Domain Zero-Shot Cross-Paradigm Generalization (No GAN Synthetic Training Images)}
+Table~\ref{tab:unseen6} and Figure~\ref{fig:unseen6} report exact four-seed mean per-domain ROC-AUC / accuracy and exact six-domain macro-means under standardized Same-JPEG $Q=85$ recompression (zero threshold tuning at $\tau=0.0$). Because every individual column for fusion models reports the four-seed mean, the arithmetic mean of the six displayed generator accuracies reproduces the reported 6-domain macro-mean column identically (e.g., \texttt{GatedFusion}: $(99.30+99.43+95.70+99.29+99.43+77.70)/6 = 95.14\%$).
+
+\begin{table}[tbp]
+\centering
+\caption{Six-domain zero-shot cross-paradigm generalization under standardized Same-JPEG $Q=85$ recompression (1,000 shared unseen LFW authentic images vs.\ 1,000 unseen fakes per generator; zero tuning at $\tau=0.0$; ``0 GANs'' denotes zero GAN-generated synthetic training images). \texttt{LFW R} denotes real-class recall (specificity) on the 1,000 shared LFW images. Fusion rows report exact 4-seed means per domain so the arithmetic macro-average across the six displayed 1:1 domain pairs equals the 6-domain macro-mean column identically, alongside class-balanced macro 6-domain 15-bin ECE.}
+\label{tab:unseen6}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{LFW R} & \textbf{LDM} & \textbf{SDXL\_Ref} & \textbf{DiffFace} & \textbf{Midjourney} & \textbf{Imagic} & \textbf{StyleGAN1 (0 GANs)} & \textbf{6-Dom Mean Acc / AUC} & \textbf{Bal.\ ECE} \\
+\midrule
+\texttt{Wang2020\_128} (ResNet-50, 439K) & 91.50\% & 0.9779 / 94.20\% & 0.9910 / 95.65\% & 0.9731 / 92.85\% & 0.9853 / 94.80\% & 0.9861 / 95.35\% & 0.5171 / 50.70\% & 87.26\% / 0.9051 & 0.1132 \\
+\texttt{UniversalFakeDetect} (1L, 58K) & 92.40\% & 0.9920 / 94.60\% & 0.9976 / 95.90\% & 0.9948 / 95.00\% & 0.9950 / 95.40\% & 0.9984 / 95.90\% & 0.7778 / 69.30\% & 91.02\% / 0.9593 & 0.1127 \\
+\texttt{UniversalFakeDetect\_439K} (1L Lin) & 96.30\% & 0.9942 / 96.70\% & 0.9982 / 97.80\% & 0.9948 / 95.70\% & 0.9962 / 97.20\% & 0.9982 / 97.60\% & 0.8578 / 72.85\% & 92.97\% / 0.9732 & 0.0850 \\
+\texttt{SingleLayerCLIP\_502K\_BCE} (B23) & 95.30\% & 0.9978 / 97.20\% & 0.9996 / 97.50\% & 0.9909 / 94.70\% & 0.9979 / 97.10\% & 0.9995 / 97.50\% & 0.8486 / 72.75\% & 92.79\% / 0.9724 & 0.0857 \\
+\texttt{SingleLayerCLIP\_502K\_Cont} (B23) & 95.00\% & 0.9987 / 97.25\% & 0.9996 / 97.40\% & 0.9901 / 94.20\% & 0.9978 / 96.95\% & 0.9996 / 97.45\% & 0.8427 / 73.05\% & 92.72\% / 0.9714 & 0.0921 \\
+\texttt{Wolter2021\_128} (Freq, 439K) & 98.50\% & 0.9967 / 96.50\% & 0.9994 / 98.75\% & 0.9901 / 90.00\% & 0.9987 / 98.20\% & 0.9981 / 97.90\% & 0.8411 / 54.10\% & 89.23\% / 0.9707 & 0.0973 \\
+\texttt{EFFORT\_128} (4L CLIP, 439K) & 98.60\% & 0.9995 / 98.90\% & 0.9998 / 99.00\% & 0.9866 / 87.95\% & 0.9993 / 98.40\% & 0.9999 / 99.20\% & \textbf{0.9720 / 81.35\%} & 94.13\% / \textbf{0.9928} & 0.0782 \\
+\texttt{LateEnsemble} (0.5/0.5) & \textbf{99.70\%} & 0.9998 / 99.15\% & \textbf{1.0000 / 99.75\%} & \textbf{0.9979} / 93.80\% & \textbf{0.9999} / 99.20\% & 0.9999 / \textbf{99.70\%} & 0.9260 / 62.95\% & 92.43\% / 0.9872 & 0.0863 \\
+\midrule
+\textbf{\texttt{MHA\_128} (TokenAttn)} & 98.57\% & 0.9997 / 99.14\% & 0.9999 / 99.24\% & 0.9951 / 95.00\% & 0.9998 / 99.12\% & 0.9999 / 99.24\% & 0.9343 / 77.81\% & 94.93$\pm$0.08\% / 0.9881 & \textbf{0.0755} \\
+\textbf{\texttt{GatedFusion} (Sample)} & 98.95\% & 0.9997 / \textbf{99.30\%} & \textbf{1.0000} / 99.43\% & 0.9967 / 95.70\% & \textbf{0.9999 / 99.29\%} & 0.9999 / 99.43\% & 0.9358 / 77.70\% & 95.14$\pm$0.28\% / 0.9887 & 0.0814 \\
+\texttt{ConcatMatchedMLP} & 98.48\% & 0.9987 / 99.09\% & 0.9988 / 99.19\% & 0.9948 / 95.21\% & 0.9986 / 99.07\% & 0.9987 / 99.19\% & 0.9418 / 78.41\% & 95.03$\pm$0.19\% / 0.9886 & 0.0818 \\
+\texttt{NoAttnFFN} & 98.20\% & 0.9992 / 98.94\% & 0.9997 / 99.05\% & 0.9948 / 95.57\% & 0.9995 / 98.95\% & 0.9995 / 99.05\% & 0.9493 / 76.90\% & 94.74$\pm$0.04\% / 0.9903 & 0.0788 \\
+\texttt{LinearMix} & 98.22\% & 0.9993 / 98.89\% & 0.9999 / 99.06\% & 0.9950 / 95.65\% & 0.9997 / 98.95\% & 0.9997 / 99.05\% & 0.9518 / 76.00\% & 94.60$\pm$0.35\% / 0.9909 & 0.0805 \\
+\texttt{Fusion\_128} (Orig) & 98.92\% & \textbf{0.9998} / 99.26\% & \textbf{1.0000} / 99.41\% & 0.9962 / \textbf{96.14\%} & 0.9998 / 99.23\% & \textbf{0.9999} / 99.41\% & 0.9296 / 77.56\% & \textbf{95.17$\pm$0.20\%} / 0.9875 & 0.0817 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_6domain_unseen_comparison.png}
+\caption{Zero-tuning accuracy at $\tau=0.0$ across all six unseen generative paradigms under matched JPEG $Q=85$ recompression (4-seed means for fusion models). Learned feature-level fusion resolves both \texttt{EFFORT\_128}'s face-swap weakness (\texttt{DiffFace}) and \texttt{LateEnsemble}'s StyleGAN1 collapse.}
+\label{fig:unseen6}
+\end{figure}
+
+Three key cross-paradigm findings emerge from Table~\ref{tab:unseen6} and Figure~\ref{fig:roc_pr}:
+\begin{enumerate}
+    \item \textbf{Controlled Isolation of Multi-Layer CLIP, CNN Collapse, and Cross-Modal Synergy:} Trained on the exact same 439,222 LOGO images, fine-tuned ResNet-50 (\texttt{Wang2020\_128} / \texttt{CNNDetection}) reaches $92.85\%$--$95.65\%$ on unseen diffusion sets yet suffers an $8.5\%$ LFW false-positive rate and collapses to random guessing on zero-shot \texttt{StyleGAN1} ($0.5171$ AUC, $50.70\%$ Acc, $9.90\%$ Fake Recall, $45.00\%$ EER), empirically substantiating fine-tuned CNN out-of-family fragility. Equally revealing, all three matched 439K single-layer CLIP controls plateau at virtually identical zero-shot \texttt{StyleGAN1} performance---whether linear (\texttt{UniversalFakeDetect\_439K}: $0.8578$ AUC, $72.85\%$ Acc, $49.40\%$ FR, $23.90\%$ EER), capacity-matched 496K MLP with BCE (\texttt{SingleLayerCLIP\_502K\_BCE}: $0.8486$ AUC, $72.75\%$ Acc, $50.20\%$ FR, $23.65\%$ EER), or exact capacity- and contrastive-loss-matched Block-23 MLP (\texttt{SingleLayerCLIP\_502K\_Cont}: $0.8427$ AUC, $73.05\%$ Acc, $51.10\%$ FR, $24.50\%$ EER). Only incorporating intermediate transformer blocks $\{5,11,17,23\}$ (\texttt{EFFORT\_128}) produces the jump to \textbf{$0.9720$ StyleGAN1 AUC ($+0.1293$), $81.35\%$ Acc, $64.10\%$ Fake Recall, and $8.90\%$ EER ($2.75\times$ lower)} and the highest 6-domain macro ROC-AUC ($0.9928$). Yet standalone \texttt{EFFORT\_128} still drops to $87.95\%$ ($0.9866$ AUC, $77.30\%$ FR, $6.50\%$ EER) on JPEG-compressed \texttt{DiffFace} swaps, where 1.7M \texttt{Wolter2021\_128} outperforms it ($90.00\%$ Acc, $0.9901$ AUC, $81.50\%$ FR, $4.80\%$ EER). Learned feature-level fusion bridges this gap cleanly on \texttt{DiffFace}---improving \emph{both} ranking ($0.9866 \to 0.9967$ AUC; cutting EER $2.6\times$ to $2.50\%$ for \texttt{GatedFusion} and $2.39\%$ for \texttt{Fusion\_128}) and fixed-$\tau=0$ Fake Recall ($77.30\% \to 92.45\%$ \texttt{GatedFusion} / $93.35\%$ \texttt{Fusion\_128})---lifting static \texttt{Fusion\_128} (107K params) to \textbf{95.17\% $\pm$ 0.20\%} macro-mean accuracy, which compact 42K \texttt{GatedFusion} matches within $0.03$ pp (\textbf{95.14\% $\pm$ 0.28\%}, $0.9887$ AUC) using $2.5\times$ fewer parameters. Meanwhile, \texttt{MHA\_128} reaches \textbf{94.93\% $\pm$ 0.08\%} ($91.42\%$ DiffFace FR / $3.08\%$ EER) and surpasses naive \texttt{LateEnsemble} on zero-shot \texttt{StyleGAN1} by \textbf{+14.86 pp in accuracy and +30.85 pp in Fake Recall} ($57.05\%$ FR / $12.32\%$ EER vs.\ $26.20\%$ / $16.30\%$; \texttt{GatedFusion}: $56.45\%$ / $13.38\%$; \texttt{Wolter2021\_128}: $9.70\%$ / $24.85\%$). Disclosing Fake Recall explicitly shows that uncalibrated $\tau=0$ \texttt{StyleGAN1} accuracy ($\sim 78\%$) pairs high LFW specificity ($\sim 98.6\%$--$99.0\%$) with $56\%$--$64\%$ synthetic recall despite $0.934$--$0.972$ ROC-AUC, reflecting threshold shift rather than ranking failure. Because the four remaining diffusion domains saturate near $0.999$--$1.000$ ROC-AUC, 6-domain macro ROC-AUC is dominated by \texttt{StyleGAN1}: integrating the weaker wavelet stream ($0.8411$ AUC) slightly dilutes CLIP's \texttt{StyleGAN1} ranking ($0.9720 \to 0.9343$--$0.9518$ AUC, lowering macro AUC by $0.0019$--$0.0053$) in exchange for $+1.01$ pp higher \texttt{DiffFace} AUC and $+1.01$ to $+1.04$ pp higher fixed-threshold 6-domain accuracy.
+    \item \textbf{Class-Balanced Calibration and Validation-Only Post-Hoc Temperature Scaling:} We compute standard equal-width 15-bin Expected Calibration Error, $\text{ECE} = \sum_{m=1}^{15} \frac{|B_m|}{N}\lvert \operatorname{acc}(B_m) - \operatorname{conf}(B_m)\rvert$ over probability bins $B_m$ on $[0,1]$. Because the pooled 7,000-image curve in Figure~\ref{fig:roc_pr} (seed 42) combines 1,000 shared LFW reals with 6,000 synthetic images (1:6 ratio, where reliability curves lie above the diagonal reflecting label-smoothing underconfidence on pooled fakes), Table~\ref{tab:unseen6} reports the \textbf{class-balanced macro-averaged 15-bin ECE} across the six 1:1 balanced domain pairs. Uncalibrated, \texttt{MHA\_128} achieves the lowest error on \emph{both} metrics (\textbf{0.0755 balanced 4-seed macro-ECE} [$0.0740$ seed 42] and \textbf{0.0961 pooled ECE} vs.\ $0.0782$ \texttt{EFFORT\_128}, $0.0814$ \texttt{GatedFusion}, $0.0817$ \texttt{Fusion\_128}, $0.0850$--$0.0921$ 439K single-layer controls, $0.0973$ \texttt{Wolter2021\_128}, and $0.1132$ \texttt{Wang2020\_128}). Fitting a single scalar temperature $T^*>0$ strictly on clean \texttt{fusion\_dev} ($n=12,376$, zero external test labels touched, preserving ROC-AUC and $\tau=0$ accuracy identically) removes label-smoothing underconfidence ($T^* \in [0.34, 0.39]$ vs.\ $0.93$ for unsmoothed \texttt{Wolter2021\_128}): on seed 42, \texttt{seen\_test} ECE drops to $0.0005$--$0.0012$ across all fusion heads and unseen balanced 6-domain ECE drops $35\%$--$43\%$ (\texttt{MHA\_128}: $0.0740 \to 0.0482$, \texttt{GatedFusion}: $0.0855 \to 0.0503$, \texttt{Fusion\_128}: $0.0795 \to 0.0452$, \texttt{ConcatMatched}: $0.0818 \to 0.0457$, vs.\ \texttt{EFFORT\_128}: $0.0782 \to 0.0549$, \texttt{LateEnsemble}: $0.0863 \to 0.0734$, and \texttt{Wolter2021\_128}: $0.0973 \to 0.0969$). Thus, \texttt{MHA\_128} leads out-of-the-box calibration, while validation-only temperature scaling equalizes all learned fusion heads to $\sim 0.045$--$0.050$ unseen balanced ECE.
+    \item \textbf{Robustness to Standardized JPEG Recompression (RAW vs.\ Same-JPEG $Q=85$):} Table~\ref{tab:raw_vs_q85} demonstrates a sharp structural split: \emph{every} single-layer CLIP model drops substantially once raw PNG-vs-JPG format differences are removed via standardized JPEG $Q=85$---\texttt{UniversalFakeDetect} (58K) drops $-3.68$ pp ($94.70\% \to 91.02\%$), \texttt{UniversalFakeDetect\_439K} drops $-3.47$ pp ($96.44\% \to 92.97\%$), and both 439K matched single-layer 496K MLPs drop $-2.88$ pp ($95.67\% \to 92.79\%$ BCE; $95.60\% \to 92.72\%$ Cont)---showing that final-layer CLIP features remain sensitive to file-format standardization regardless of training-set size, head capacity, or contrastive loss. Conversely, four-layer \texttt{EFFORT\_128} ($+0.85$ pp) and both sample-dependent fusion heads (\texttt{MHA\_128}: $+1.84$ pp; \texttt{GatedFusion}: $+1.69$ pp) improve under JPEG $Q=85$, confirming absence of PNG-vs-JPEG shortcuts and strong robustness under the evaluated codec standardization protocol (distinct from universal codec invariance across unseen extreme compression such as $Q=30$).
+\end{enumerate}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4_roc_pr_reliability_6domain.png}
+\caption{Pooled six-domain zero-shot evaluation (seed 42; 1,000 shared unseen LFW images vs.\ 6,000 unseen fakes across six generators; 1:6 class ratio, JPEG $Q=85$): (a) ROC, (b) Precision--Recall, and (c) 15-bin Reliability Diagram. \texttt{MHA\_128} attains the lowest calibration error both pooled ($\text{ECE}=0.096$) and class-balanced macro-averaged across the six 1:1 pairs ($\text{ECE}=0.0755$, Table~\ref{tab:unseen6}).}
+\label{fig:roc_pr}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\caption{Top: Standardized JPEG recompression comparison between native original-format dataset files (labeled \texttt{RAW}; unrecompressed by our pipeline, distinct from camera-sensor RAW) and Same-JPEG $Q=85$ across all 6 held-out/unseen domains (4-seed means for fusion models; \texttt{LFW R} = real-class recall/specificity on the 1,000 LFW images). Bottom: Per-domain modality weights under JPEG $Q=85$ (seed 42), averaged across all 1,000 evaluation samples within each domain (and across all 4 attention heads for \texttt{MHA\_128}). For \texttt{GatedFusion}, softmax gates sum to 100\% ($g_s+g_f=100\%$); for \texttt{MHA\_128}, values report $[\text{CLS}]\to\text{RGB}$ and $[\text{CLS}]\to\text{Wavelet}$ attention normalized over all three tokens ($\alpha_{\text{cls}}+\alpha_s+\alpha_f=100\%$, with the remaining $33\%$--$49\%$ attending to $[\text{CLS}]$).}
+\label{tab:raw_vs_q85}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Model / Weight Stream} & \textbf{RAW 6-Dom Acc} & \textbf{RAW 6-Dom AUC} & \textbf{Q85 6-Dom Acc} & \textbf{Q85 6-Dom AUC} & \textbf{$\Delta$Acc (Q85$-$RAW)} & \textbf{RAW LFW R} & \textbf{Q85 LFW R} \\
+\midrule
+\texttt{Wang2020\_128} (ResNet-50, 439K) & 84.03\% & 0.8688 & 87.26\% & 0.9051 & $+$3.23 pp & 90.2\% & 91.5\% \\
+\texttt{UniversalFakeDetect} (1L, 58K) & 94.70\% & 0.9839 & 91.02\% & 0.9593 & \textbf{$-$3.68 pp} & 96.9\% & 92.4\% \\
+\texttt{UniversalFakeDetect\_439K} (1L Lin) & 96.44\% & 0.9929 & 92.97\% & 0.9732 & \textbf{$-$3.47 pp} & 98.8\% & 96.3\% \\
+\texttt{SingleLayerCLIP\_502K\_BCE} (B23) & 95.67\% & 0.9892 & 92.79\% & 0.9724 & \textbf{$-$2.88 pp} & 98.8\% & 95.3\% \\
+\texttt{SingleLayerCLIP\_502K\_Cont} (B23) & 95.60\% & 0.9896 & 92.72\% & 0.9714 & \textbf{$-$2.88 pp} & 98.4\% & 95.0\% \\
+\texttt{Wolter2021\_128} (Freq, 439K) & 87.93\% & 0.9559 & 89.23\% & 0.9707 & $+$1.30 pp & 97.8\% & 98.5\% \\
+\texttt{EFFORT\_128} (4L CLIP, 439K) & 93.28\% & 0.9900 & 94.13\% & 0.9928 & $+$0.85 pp & 98.0\% & 98.6\% \\
+\texttt{LateEnsemble} (0.5 / 0.5) & 91.38\% & 0.9771 & 92.43\% & 0.9872 & $+$1.05 pp & 99.2\% & 99.7\% \\
+\textbf{\texttt{MHA\_128} (TokenAttn)} & 93.09\% & 0.9813 & 94.93\% & 0.9881 & \textbf{$+$1.84 pp} & 97.9\% & 98.6\% \\
+\textbf{\texttt{GatedFusion} (Sample)} & 93.45\% & 0.9827 & \textbf{95.14\%} & \textbf{0.9887} & \textbf{$+$1.69 pp} & 98.7\% & 99.0\% \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Domain-Averaged Sample-Dependent Weights under JPEG $Q=85$ (Seed 42; RGB\% / Wavelet\%)}} \\
+\textbf{Domain} & \textbf{LFW\_Real} & \textbf{LDM} & \textbf{SDXL\_Ref} & \textbf{DiffFace} & \textbf{Midjourney} & \textbf{Imagic} & \textbf{StyleGAN1} \\
+\texttt{GatedFusion} ($g_s / g_f$, sum $=100\%$) & 52.8 / 47.2 & 87.0 / 13.0 & 84.6 / 15.4 & 71.5 / 28.5 & 81.7 / 18.3 & 88.5 / 11.5 & 57.1 / 42.9 \\
+\texttt{MHA\_128} ($\alpha_s / \alpha_f$; rem.\ on $[\text{CLS}]$) & 35.0 / 25.3 & 45.9 / 16.1 & 46.1 / 20.5 & 35.2 / 18.0 & 44.4 / 20.5 & 46.6 / 19.1 & 29.5 / 21.8 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Dynamic Modality Routing, Perturbation Boundaries, Zero-Overlap Fairness, and Reconciled Latency}
+Table~\ref{tab:raw_vs_q85} (bottom) and Figure~\ref{fig:dyn_pert}(a) confirm genuine input-dependent routing: \texttt{GatedFusion} maintains balanced weighting on LFW ($52.8\%/47.2\%$) and StyleGAN1 ($57.1\%/42.9\%$), elevates CLIP weighting on diffusion generators ($81.7\%$--$88.5\%$), and increases wavelet weighting on localized \texttt{DiffFace} swaps ($28.5\%$ vs.\ $11.5\%$--$15.4\%$ on Imagic/SDXL\_Refine). In \texttt{MHA\_128}, 4-head-averaged $[\text{CLS}]\to\{\text{RGB}, \text{Wavelet}\}$ attention similarly shifts from $35.0\%/25.3\%$ on LFW ($39.7\%$ self-attention on $[\text{CLS}]$) to $45.9\%$--$46.6\%$ RGB on diffusion domains.
+
+Table~\ref{tab:perturb} and Figure~\ref{fig:dyn_pert}(b) evaluate \textbf{eight post-processing degradations plus one clean RAW reference condition} on 500 unseen LFW vs.\ 500 unseen LDM images (seed 42). Under moderate-to-strong social-media compression (JPEG $Q=70, 50$) and mild Gaussian blur ($\sigma=1.0$), learned fusion outperforms \emph{both} standalone experts and \texttt{LateEnsemble}, reaching \textbf{99.4\% accuracy and 1.0000 AUC at JPEG $Q=50$} (vs.\ $96.8\%$ CLIP and $96.4\%$ Wavelet). However, two candid boundaries emerge:
+\begin{itemize}
+    \item \textbf{Simple \texttt{LateEnsemble} vs.\ Learned Fusion Under Stronger Shift:} Static \texttt{LateEnsemble} outperforms every learned fusion head on four of the eight degradations---JPEG $Q=30$ ($87.6\%$ vs.\ $77.1\%$--$81.1\%$), Gaussian blur $\sigma=2.0$ ($99.3\%$ vs.\ $97.7\%$--$98.4\%$), downscale $0.5\times$ ($99.2\%$ vs.\ $98.7\%$--$99.1\%$), and Gaussian noise $\sigma=10$ ($68.2\%$ vs.\ $64.5\%$--$66.3\%$)---illustrating a clear trade-off: static averaging is more conservative under severe image degradation, whereas learned fusion avoids \texttt{LateEnsemble}'s $-14.86$ pp collapse on zero-shot StyleGAN1.
+    \item \textbf{Extreme Single-Stream Corruptions:} At severe JPEG $Q=30$, learned fusion improves upon degraded CLIP ($63.7\%$) by $+13.4$ to $+17.4$ pp ($77.1\%$--$81.1\%$), yet trails standalone \texttt{Wolter2021\_128} ($96.2\%$). Under unseen Gaussian noise ($\sigma=10$), fusion improves upon collapsed Wavelets ($51.6\%$) by $+13.4$ to $+14.7$ pp ($65.0\%$--$66.3\%$), yet trails standalone \texttt{EFFORT\_128} ($77.6\%$). Thus, clean/moderate-augmentation gating mitigates the weaker stream but motivates explicit corruption-aware gating in future work.
+\end{itemize}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig5_dynamic_weights_and_perturbations.png}
+\caption{(a) Sample-dependent modality weights across all 7 domains in \texttt{GatedFusion} (seed 42). (b) Perturbation stress test on unseen LFW vs.\ LDM (500+500, seed 42), showing learned fusion wins at JPEG $Q=70, 50$ and $\sigma=1.0$ blur while candidly exposing the gap to unaffected specialists at severe JPEG $Q=30$ and unseen noise $\sigma=10$.}
+\label{fig:dyn_pert}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\caption{Real-world perturbation stress test across eight post-processing degradations plus one clean RAW reference on unseen LFW images (500) vs.\ unseen LDM fakes (500), reporting ROC-AUC / Accuracy (\%) at fixed $\tau=0.0$ (seed 42).}
+\label{tab:perturb}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Condition (1 Clean + 8 Degradations)} & \textbf{\texttt{EFFORT\_128}} & \textbf{\texttt{Wolter2021\_128}} & \textbf{\texttt{LateEnsemble}} & \textbf{\texttt{ConcatMatched}} & \textbf{\texttt{GatedFusion}} & \textbf{\texttt{MHA\_128}} \\
+\midrule
+Clean RAW (reference) & 0.9991 / 98.6\% & 0.9970 / 97.0\% & \textbf{0.9998} / 98.9\% & 0.9975 / 98.8\% & 0.9996 / \textbf{99.2\%} & 0.9995 / 98.8\% \\
+JPEG $Q=90$ & 0.9987 / 97.5\% & 0.9974 / 96.9\% & \textbf{0.9997 / 99.0\%} & 0.9975 / 98.2\% & 0.9996 / \textbf{99.0\%} & 0.9986 / 98.1\% \\
+JPEG $Q=70$ & 0.9998 / 98.3\% & 0.9984 / 97.1\% & 0.9999 / 98.8\% & \textbf{0.9999 / 99.3\%} & 0.9999 / 99.2\% & 0.9999 / 99.1\% \\
+JPEG $Q=50$ & 0.9993 / 96.8\% & 0.9985 / 96.4\% & 1.0000 / 98.5\% & \textbf{1.0000 / 99.4\%} & \textbf{1.0000 / 99.4\%} & 0.9999 / 99.0\% \\
+JPEG $Q=30$ (severe) & 0.9692 / 63.7\% & \textbf{0.9992 / 96.2\%} & 0.9996 / 87.6\% & 0.9973 / 81.1\% & 0.9954 / 78.0\% & 0.9942 / 77.1\% \\
+Gaussian Blur $\sigma=1.0$ & 0.9995 / 98.2\% & 0.9951 / 94.8\% & \textbf{0.9998} / 98.4\% & 0.9994 / 98.8\% & 0.9996 / \textbf{99.0\%} & 0.9996 / 98.8\% \\
+Gaussian Blur $\sigma=2.0$ & 0.9954 / 96.6\% & 0.9959 / 96.1\% & \textbf{0.9995 / 99.3\%} & 0.9976 / 97.7\% & 0.9980 / 98.4\% & 0.9957 / 97.8\% \\
+Downscale $0.5\times$ & 0.9998 / \textbf{99.3\%} & 0.9935 / 93.7\% & \textbf{0.9999} / 99.2\% & 0.9996 / 98.7\% & 0.9997 / 99.1\% & 0.9998 / 98.7\% \\
+Gauss Noise $\sigma=10$ (unseen) & \textbf{0.8652 / 77.6\%} & 0.5022 / 51.6\% & 0.7502 / 68.2\% & 0.7286 / 64.5\% & 0.7391 / 66.3\% & 0.7611 / 65.0\% \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:fair_lat} (top) audits demographic false-positive rates (FPR) and maximum subgroup disparities ($\Delta\text{FPR} = \max_g \text{FPR}_g - \min_g \text{FPR}_g$) on a \textbf{strictly zero-overlap FairFace evaluation cohort of $n=2,869$ authentic validation images} (seed 42), constructed by combining the Phase-2-held-out FairFace partition inside \texttt{seen\_test} ($n=1,415$; 0\% Phase 1 or Phase 2 training overlap) with the completely excluded tail of the official FairFace validation release (indices $\ge 9,500$, $n=1,454$; never included in the 556K corpus). Results are consistent across both zero-overlap subsets: on \texttt{seen\_test} alone ($n=1,415$), \texttt{EFFORT\_128} yields $5/1415$ ($0.35\%$) vs.\ $1/1415$ ($0.07\%$) for both \texttt{GatedFusion} and \texttt{MHA\_128}; on the external tail ($n=1,454$), \texttt{EFFORT\_128} yields $10/1454$ ($0.69\%$) vs.\ $3/1454$ ($0.21\%$) for \texttt{GatedFusion} and $5/1454$ ($0.34\%$) for \texttt{MHA\_128}. Across the combined $n=2,869$ zero-overlap cohort:
+\begin{itemize}
+    \item \textbf{Race (7 groups):} Standalone \texttt{EFFORT\_128} records $15/2869$ FPs ($0.52\%$, CI $[0.32, 0.86]$): White $7/523$ ($1.34\%$, $[0.65, 2.74]$), Indian $3/400$ ($0.75\%$, $[0.26, 2.18]$), Middle Eastern $2/333$ ($0.60\%$, $[0.16, 2.16]$), East Asian $1/361$ ($0.28\%$, $[0.05, 1.55]$), Black $1/432$ ($0.23\%$, $[0.04, 1.30]$), Latino\_Hispanic $1/447$ ($0.22\%$, $[0.04, 1.26]$), Southeast Asian $0/373$ ($0.00\%$, $[0.00, 1.02]$). Adding the wavelet stream cuts overall FPR by $60\%$--$73\%$ and \textbf{cuts racial $\Delta$FPR by 72\%} ($1.34\% \to 0.38\%$): \texttt{GatedFusion} records $4/2869$ FPs ($0.14\%$, $[0.05, 0.36]$: White $2/523$, Middle Eastern $1/333$, East Asian $1/361$, zero across the other four groups), and \texttt{MHA\_128} records $6/2869$ ($0.21\%$, $[0.10, 0.46]$: White $2/523$, Middle Eastern $1/333$, East Asian $1/361$, Indian $1/400$, Latino $1/447$, zero in Black/Southeast Asian).
+    \item \textbf{Gender (2 groups) and Age (9 bands):} Gender $\Delta$FPR drops $41\%$--$44\%$ (Female vs.\ Male: $9/1358$ [$0.66\%$] vs.\ $6/1511$ [$0.40\%$] for CLIP $\to$ $3/1358$ [$0.22\%$] vs.\ $1/1511$ [$0.07\%$] for \texttt{GatedFusion}; $4/1358$ [$0.29\%$] vs.\ $2/1511$ [$0.13\%$] for \texttt{MHA\_128}). Overall $\Delta$FPR across all 9 age bands remains $2.50\%$ for CLIP, \texttt{GatedFusion}, and \texttt{MHA\_128} because all three flag one identical image in the smallest $>70$ age band ($1/40 = 2.50\%$, CI $[0.44, 12.88]$); across the remaining eight age bands ($n=54$--$858$), maximum age FPR drops $72\%$ from $1.23\%$ (ages 60--69) to $0.34\%$ (\texttt{GatedFusion}) and $0.35\%$ (\texttt{MHA\_128}). Because total FP counts are small ($1$--$15$), overlapping Wilson intervals highlight finite-sample uncertainty; accordingly, these results document a reduction in measured subgroup FPR disparity on this zero-overlap FairFace cohort rather than establishing universal demographic fairness.
+\end{itemize}
+
+Table~\ref{tab:fair_lat} (bottom) reconciles single-image FP32 batch-1 GPU inference latency (under the evaluated benchmark configuration, excluding disk I/O and face detection) across two GPUs---an NVIDIA L4 (24\,GB; 30 warm-up, 200 timed wall-clock iterations) and an NVIDIA Tesla T4 (16\,GB; 50 warm-up, 300 timed iterations measuring both per-iteration \texttt{torch.cuda.Event} GPU intervals and wall-clock loops on pre-resized GPU tensors). Crucially, profiling resolves why end-to-end latency is lower than the naive sum of isolated stages on \emph{both} GPUs ($33.73\,$ms vs.\ $46.85\,$ms sum on L4; $68.54\,$ms vs.\ $85.19\,$ms sum on T4): the recursive Python 3-level \texttt{pytorch-wavelets} DWT is \textbf{host-dispatch-bound in isolation} ($14.71\,$ms on T4 / $16.30\,$ms on L4 of CPU kernel-launch overhead over 21 tiny GPU ops). During end-to-end execution without intermediate host synchronization, Python queues all 24 ViT-L/14 blocks asynchronously and immediately dispatches the DWT Python loop on the CPU \emph{while the GPU executes ViT-L/14}, hiding $\sim 13$--$16\,$ms of host dispatch overhead so the queued wavelet and fusion GPU kernels add only $\approx 1$--$4.5\,$ms to CLIP execution (yielding \textbf{$33.73\,$ms / $29.65$ FPS on L4} and \textbf{$68.54\,$ms / $14.6$ FPS CUDA-Event} [$69.20\,$ms / $14.5$ FPS dual-stream] \textbf{on T4}).
+
+\begin{table}[tbp]
+\centering
+\caption{Top: Zero-training-overlap FairFace subgroup false-positive audit ($n=2,869$: $1,415$ Phase-2-held-out \texttt{seen\_test} + $1,454$ strictly untouched external validation tail $\text{idx}\ge 9500$; seed 42), reporting overall FP counts with 95\% Wilson CIs (per-subgroup counts and 95\% Wilson CIs are detailed in text). Bottom: Reconciled FP32 batch-1 single-image GPU latency on NVIDIA L4 and Tesla T4 (excluding disk I/O and face detection).}
+\label{tab:fair_lat}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model (Zero-Overlap FairFace, $n=2,869$)} & \textbf{Overall FP / FPR (Wilson 95\% CI)} & \textbf{$\Delta$FPR Race (7 grps)} & \textbf{$\Delta$FPR Gender (2 grps)} & \textbf{$\Delta$FPR Age (9 bands)} \\
+\midrule
+\texttt{EFFORT\_128} (Standalone 4L CLIP) & 15/2869: 0.52\% $[0.32, 0.86]$ & 1.34\% & 0.27\% & 2.50\% (1.23\% excl.\ $>70$) \\
+\texttt{Wolter2021\_128} (Standalone Freq) & 2/2869: 0.07\% $[0.02, 0.25]$ & \textbf{0.27\%} & 0.13\% & 0.89\% \\
+\texttt{LateEnsemble} (0.5 / 0.5) & \textbf{1/2869: 0.03\%} $[0.01, 0.20]$ & \textbf{0.27\%} & \textbf{0.07\%} & \textbf{0.44\%} \\
+\textbf{\texttt{GatedFusion} (Sample)} & 4/2869: 0.14\% $[0.05, 0.36]$ & 0.38\% ($-72\%$) & 0.15\% ($-44\%$) & 2.50\% (0.34\% excl.\ $>70$) \\
+\textbf{\texttt{MHA\_128} (TokenAttn)} & 6/2869: 0.21\% $[0.10, 0.46]$ & 0.38\% ($-72\%$) & 0.16\% ($-41\%$) & 2.50\% (0.35\% excl.\ $>70$) \\
+\texttt{Fusion\_128} (Orig) & 3/2869: 0.10\% $[0.04, 0.31]$ & 0.38\% ($-72\%$) & 0.08\% ($-70\%$) & 2.50\% (0.34\% excl.\ $>70$) \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Reconciled FP32 Batch-1 Single-Image GPU Inference Latency (Host-Side DWT Dispatch Overlapped with Async ViT-L/14)}} \\
+\textbf{GPU / Measurement Protocol} & \textbf{\texttt{EFFORT\_128} (CLIP)} & \textbf{Isol.\ DWT / Wav CNN} & \textbf{\texttt{MHA} / \texttt{Gated} Head} & \textbf{End-to-End Pipeline (FPS)} \\
+NVIDIA L4 (Wall-Loop, 200 iters) & $29.26\,$ms & $16.30\,$ms / $0.98\,$ms ($16.86\,$ms) & $0.73\,$ms / $0.41\,$ms & \textbf{$33.73\,$ms (29.65 FPS)} \\
+Tesla T4 (\texttt{cuda.Event}, 300 iters) & $68.90 \pm 1.52\,$ms & $14.71 \pm 1.15$ / $0.87 \pm 0.04\,$ms & $0.78$ / $0.46\,$ms & $68.54 \pm 1.92\,$ms (14.6 FPS; dual: $69.20\,$ms) \\
+Tesla T4 (Wall-Loop, 300 iters) & $70.46\,$ms & $13.99\,$ms / $0.77\,$ms ($15.08\,$ms) & $0.70\,$ms / $0.38\,$ms & $72.83\,$ms (MHA) / $67.46\,$ms (Gated, 14.8 FPS) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Quantitative Latent Space Separability and Statistical Verification}
+Figure~\ref{fig:tsne} provides a qualitative 2D t-SNE visualization over 1,500 unseen JPEG $Q=85$ samples (seed 42; 300 each from LFW\_Real, LDM, DiffFace, Midjourney, and StyleGAN1) annotated with quantitative unit-normalized 128-D separability metrics. Specifically, given unit-normalized embeddings $\hat{\mathbf{z}}_i = \mathbf{z}_i / (\|\mathbf{z}_i\|_2 + 10^{-8})$ with binary class centroids $\boldsymbol{\mu}_c$ and within-class isotropic trace variances $\sigma_c^2 = \frac{1}{N_c}\sum_{y_i=c}\|\hat{\mathbf{z}}_i - \boldsymbol{\mu}_c\|_2^2$ ($c\in\{0,1\}$), we report the binary Silhouette score, Euclidean centroid distance $\|\boldsymbol{\mu}_1 - \boldsymbol{\mu}_0\|_2$, and trace-based Fisher discriminant ratio $F = \|\boldsymbol{\mu}_1 - \boldsymbol{\mu}_0\|_2^2 / (\sigma_0^2 + \sigma_1^2 + 10^{-8})$. Rather than relying on t-SNE projection geometry as proof of generalization, we note that on the exact 128-D latent vectors, \texttt{MHA\_128}'s refined $[\text{CLS}]$ token attains the \textbf{highest separability across all three quantitative metrics}: Silhouette \textbf{0.618} (vs.\ $0.602$ \texttt{EFFORT\_128}, $0.339$ \texttt{Wolter2021\_128}), centroid distance \textbf{1.675} (vs.\ $1.658$, $0.978$), and Fisher discriminant ratio \textbf{5.57} ($+16.5\%$ above CLIP and $2.6\times$ above Wavelets).
+
+Table~\ref{tab:stats} compiles our complete statistical verification across three complementary uncertainty layers: (i)~\textbf{source-identity / sample-ID cluster bootstrap 95\% CIs} (1,000 resamples, seed 42) on both full \texttt{seen\_test} ($n=12,729$) and the \textbf{strictly zero-overlap \texttt{seen\_test\_clean}} partition ($n=11,099$; noting that because FFHQ and FairFace lack subject-ID metadata and fall back to unique sample IDs, unannotated same-person duplicates could slightly narrow CIs relative to biometric-clustered identities); (ii)~\textbf{external 6-domain and strict-4-external stratified bootstrap 95\% CIs} (1,000 joint resamples independently resampling the 1,000 shared LFW authentic images and 1,000 synthetic images per generator under JPEG $Q=85$, seed 42), which confirm \emph{non-overlapping} 95\% CI gains for learned fusion on \texttt{DiffFace} ($[93.35, 97.15]\%$ vs.\ $[86.55, 89.35]\%$ \texttt{EFFORT\_128} and $[88.75, 91.15]\%$ \texttt{Wolter2021\_128}) and on 6-domain macro accuracy above \texttt{LateEnsemble} ($[92.06, 92.77]\%$), while confirming overlapping external CIs among learned fusion heads; and (iii)~all four unrounded per-seed accuracies and exploratory two-sided paired $t$-tests with Holm--Bonferroni correction across the four Phase 2 initializations (fixed Phase 1 experts). Because $n=4$ seeds ($df=3$) measures fusion-head initialization variability under fixed Phase 1 representations and yields high variance in parametric effect-size estimates, these paired tests provide exploratory evidence under the evaluated initializations rather than definitive proof of architectural superiority.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig6_tsne_6domain_separability.png}
+\caption{Qualitative 2D t-SNE projections across five unseen domains (seed 42; $n=1,500$: 300 each from LFW\_Real, LDM, DiffFace, Midjourney, and StyleGAN1; JPEG $Q=85$) annotated with quantitative Silhouette, centroid distance, and Fisher discriminant ratios computed on the exact unit-normalized 128-D embeddings.}
+\label{fig:tsne}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\caption{Statistical verification on full \texttt{seen\_test} ($n=12,729$), strictly zero-overlap \texttt{seen\_test\_clean} ($n=11,099$; 0\% Phase 1/2 overlap), and external 6-domain / strict-4-external transfer (JPEG $Q=85$, seed 42): Top reports source-identity/sample-ID cluster bootstrap 95\% CIs (1,000 resamples); Middle reports external joint stratified bootstrap 95\% CIs (1,000 resamples across LFW + all 6 generators; \texttt{4-Ext} averages the 4 strictly untouched external generators LDM, Midjourney, Imagic, StyleGAN1); Bottom reports all four unrounded per-seed accuracies (fixed Phase 1 experts) and exploratory paired $t$-test Holm--Bonferroni $p$-values (\texttt{MHA\_128} minus comparator; $n=4$, $df=3$).}
+\label{tab:stats}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Full \texttt{seen\_test} 95\% CI Acc} & \textbf{Clean \texttt{seen\_test} ($n=11,099$) Acc / CI} & \textbf{Clean EER / 95\% CI (\%)} & \textbf{Clean Brier (Full CI)} \\
+\midrule
+\texttt{EFFORT\_128} (4L CLIP) & $[99.80, 99.93]$ & 99.86\% $[99.79, 99.93]$ & 0.14 $[0.07, 0.23]$ & 0.0037 $[0.0033, 0.0042]$ \\
+\texttt{Wolter2021\_128} (Freq) & $[97.02, 98.00]$ & 97.46\% $[96.92, 97.95]$ & 2.44 $[1.99, 2.96]$ & 0.0193 $[0.0152, 0.0224]$ \\
+\texttt{LateEnsemble} (0.5/0.5) & $[99.50, 99.77]$ & 99.61\% $[99.45, 99.76]$ & 0.31 $[0.20, 0.43]$ & 0.0049 $[0.0038, 0.0058]$ \\
+\texttt{ConcatMatchedMLP} & $[99.80, 99.92]$ & 99.87\% $[99.80, 99.94]$ & 0.06 $[0.02, 0.16]$ & 0.0035 $[0.0032, 0.0038]$ \\
+\texttt{GatedFusion} (Sample) & $[99.83, 99.94]$ & 99.89\% $[99.82, 99.95]$ & 0.07 $[0.02, 0.17]$ & 0.0034 $[0.0030, 0.0037]$ \\
+\textbf{\texttt{MHA\_128} (TokenAttn)} & \textbf{[99.83, 99.95]} & \textbf{99.88\% [99.81, 99.94]} & \textbf{0.07 [0.02, 0.15]} & \textbf{0.0027 [0.0024, 0.0031]} \\
+\texttt{Fusion\_128} (Orig) & --- & 99.89\% $[99.83, 99.94]$ & 0.07 $[0.02, 0.15]$ & 0.0033 \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{External Stratified Bootstrap 95\% CIs under JPEG $Q=85$ (Seed 42; 1,000 Joint Resamples over LFW + 6 Generators)}} \\
+\textbf{Model} & \textbf{6-Dom Acc 95\% CI} & \textbf{6-Dom AUC 95\% CI} & \textbf{4-Ext Acc 95\% CI / DiffFace CI} & \textbf{StyleGAN1 AUC / Acc 95\% CI} \\
+\texttt{EFFORT\_128} (4L CLIP) & $[93.62, 94.65]\%$ & $[0.9913, 0.9943]$ & $[93.90, 95.00]\%$ / $[86.55, 89.35]\%$ & $[0.9659, 0.9775]$ / $[79.80, 82.95]\%$ \\
+\texttt{Wolter2021\_128} (Freq) & $[88.69, 89.67]\%$ & $[0.9673, 0.9740]$ & $[86.14, 87.12]\%$ / $[88.75, 91.15]\%$ & $[0.8243, 0.8578]$ / $[53.10, 55.05]\%$ \\
+\texttt{LateEnsemble} (0.5/0.5) & $[92.06, 92.77]\%$ & $[0.9854, 0.9891]$ & $[89.83, 90.66]\%$ / $[92.70, 94.85]\%$ & $[0.9155, 0.9367]$ / $[61.60, 64.40]\%$ \\
+\textbf{\texttt{MHA\_128} (TokenAttn)} & $[94.39, 95.29]\%$ & $[0.9880, 0.9916]$ & $[93.35, 94.40]\%$ / $[93.35, 95.35]\%$ & $[0.9337, 0.9541]$ / $[76.20, 79.35]\%$ \\
+\textbf{\texttt{GatedFusion} (Sample)} & $[94.40, 95.21]\%$ & $[0.9844, 0.9885]$ & $[92.97, 93.94]\%$ / $[94.55, 96.30]\%$ & $[0.9103, 0.9340]$ / $[74.05, 77.10]\%$ \\
+\texttt{ConcatMatchedMLP} & $[94.75, 95.60]\%$ & $[0.9888, 0.9937]$ & $[93.54, 94.55]\%$ / $[94.55, 96.40]\%$ & $[0.9513, 0.9663]$ / $[76.50, 79.70]\%$ \\
+\texttt{Fusion\_128} (Orig) & \textbf{[94.84, 95.72]\%} & $[0.9879, 0.9915]$ & $[93.51, 94.52]\%$ / \textbf{[95.55, 97.15]\%} & $[0.9321, 0.9523]$ / $[76.55, 79.80]\%$ \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Four-Seed Unrounded Scores (Seeds 42, 100, 2024, 3407) \& Exploratory Paired Tests vs.\ \texttt{MHA\_128} ($n=4$, $df=3$)}} \\
+\textbf{Comparator} & \textbf{Seen Acc (\%)} & \textbf{6-Dom Unseen Acc (\%)} & \textbf{Seen Brier ($\Delta$, $p_{\text{Holm}}$)} & \textbf{6-Dom Acc ($\Delta$, $p_{\text{Holm}}$)} \\
+\texttt{MHA\_128} (Ref) & 99.89 / 99.88 / 99.89 / 99.87 & 94.85 / 94.92 / 94.89 / 95.04 & --- & --- \\
+vs.\ \texttt{GatedFusion} & 99.89 / 99.86 / 99.89 / 99.87 & 94.81 / 95.33 / 95.02 / 95.40 & $-0.0006$ ($p=0.0319$) & $-0.22$ pp ($p=0.546$) \\
+vs.\ \texttt{ConcatMatchedMLP} & 99.87 / 99.87 / 99.88 / 99.88 & 95.18 / 95.20 / 94.87 / 94.87 & $-0.0007$ ($p=0.0121$) & $-0.10$ pp ($p=1.000$) \\
+vs.\ \texttt{NoAttnFFN} & 99.87 / 99.88 / 99.89 / 99.91 & 94.74 / 94.77 / 94.77 / 94.69 & $+0.0000$ ($p=1.000$) & $+0.18$ pp ($p=0.200$) \\
+vs.\ \texttt{LinearMix} & 99.92 / 99.87 / 99.87 / 99.92 & 94.18 / 94.59 / 95.05 / 94.58 & $+0.0002$ ($p=1.000$) & $+0.33$ pp ($p=0.484$) \\
+vs.\ \texttt{Fusion\_128} (Orig) & 99.89 / 99.87 / 99.90 / 99.89 & 95.30 / 95.36 / 94.91 / 95.11 & $-0.0005$ ($p=0.0006$) & $-0.24$ pp ($p=0.516$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Discussion and Limitations}
+\label{sec:discussion}
+Our controlled multi-paradigm investigation clarifies two practical engineering insights alongside five explicit limitations:
+\begin{enumerate}
+    \item \textbf{Controlled Empirical Isolation of Middle-Layer Frozen CLIP vs.\ Matched 439K Single-Layer Controls:} Our zero-confound 439K ablation (Tables~\ref{tab:seen}--\ref{tab:raw_vs_q85}) resolves whether \texttt{EFFORT\_128}'s gains stem from dataset scale, MLP capacity, contrastive loss, or intermediate transformer blocks. Scaling single-layer \texttt{UniversalFakeDetect} to all 439,222 training images and adding the exact 496K MLP head and margin-contrastive loss improves in-domain \texttt{seen\_test} EER ($3.78\% \to 0.69\%$), \emph{yet yields zero cross-paradigm StyleGAN1 gain} ($0.8578 \to 0.8427$ AUC; EER $23.90\% \to 24.50\%$) and still loses $-2.88$ pp under standardized JPEG $Q=85$. Only aggregating intermediate CLIP blocks $\{5, 11, 17, 23\}$ (with $70.46\%$ learned weight on Blocks 11 and 17) cuts \texttt{seen\_test} EER a further $4.9\times$ ($0.14\%$), jumps zero-shot StyleGAN1 ROC-AUC by $+0.1293$ ($0.9720$, EER $8.90\%$), and flips RAW$\to$JPEG $Q=85$ degradation into a $+0.85$ pp gain---while beating fine-tuned ResNet-50 \texttt{Wang2020\_128} ($0.5171$ StyleGAN1 AUC) by $+0.4549$ AUC on identical splits.
+    \item \textbf{Disentangling Fusion Heads and Practical Engineering Deployment Guide:} Our near-exact parameter-matched controls demonstrate transparently that modality-level self-attention is \emph{not} universally superior in raw accuracy over simpler heads once embeddings are frozen and capacity is matched. Rather than viewing this as a shortcoming, the four operating points map directly to distinct forensic engineering deployment regimes:
+    \begin{itemize}
+        \item \emph{Default lightweight production detector (\texttt{GatedFusion}, 42K params):} Recommended when balanced unseen accuracy ($95.14\%$), compact footprint ($2.5\times$ smaller than \texttt{Fusion\_128}), low zero-overlap FairFace FPR ($0.14\%$), lower inference latency ($67.46\,$ms wall-loop on T4), and explicit per-sample modality weights ($g_s + g_f = 1$) are prioritized.
+        \item \emph{Calibrated decision-support \& forensic triage (\texttt{MHA\_128}, 199K params):} Recommended when out-of-the-box calibrated probability estimates (lowest uncalibrated balanced 6-domain ECE $0.0755$ and lowest pooled ECE $0.0961$; $0.0482$ after validation-only temperature scaling), tight cross-seed stability ($\pm 0.08\%$), and maximum latent-space class separability (Fisher $5.57$, Silhouette $0.618$) are required.
+        \item \emph{Simple fixed-threshold static baseline (\texttt{Fusion\_128}, 107K params):} Slightly edges all heads in raw 6-domain accuracy ($95.17\%$), \texttt{DiffFace} recall ($93.35\%$), and post-temperature-scaling balanced ECE ($0.0452$) without interpretability gates.
+        \item \emph{Conservative heavy-degradation fallback (\texttt{LateEnsemble}, 0 params):} Preferred when input images suffer severe compression (JPEG $Q=30$) or strong blur ($\sigma=2.0$), provided zero-shot GAN recall is not the primary requirement (where \texttt{LateEnsemble} collapses to $26.20\%$ Fake Recall).
+    \end{itemize}
+    \item \textbf{Principal Limitations and Future Work:} First, our experiments address still facial imagery rather than temporal video deepfakes, and our GAN transfer test evaluates StyleGAN1 (whose training source FFHQ appears in our authentic training pool, introducing a subtle framing difference relative to unconstrained LFW reals) rather than multiple GAN families (e.g., StyleGAN2/3). Moreover, \texttt{SDXL\_Refine} and \texttt{DiffFace} are training-held-out, validation-informed LOGO generators (with base \texttt{SDXL} present in training), whereas \texttt{LDM}, \texttt{Midjourney}, \texttt{Imagic}, and \texttt{StyleGAN1} are strictly untouched external zero-shot generators; all six evaluations share the same 1,000 authentic LFW reference images, so the six-domain macro-average measures transfer across six synthetic generators against a common authentic reference population rather than six independent authentic-image populations. Second, while learned fusion mitigates the weaker stream under strictly unseen severe JPEG $Q=30$ and unseen Gaussian noise $\sigma=10$, it trails both \texttt{LateEnsemble} and the single unaffected specialist under those extreme shifts, motivating corruption-aware gating and explicit adversarial/noise hardening. Third, all four Phase 2 seeds train on the same fixed Phase 1 specialist checkpoints, so reported standard deviations capture fusion-head initialization variability rather than full Phase 1 retraining variance; similarly, learned softmax block weights quantify aggregation emphasis alongside our 4-layer vs.\ 1-layer ablation, leaving full leave-one-block-out ablations, orthogonal SVD rank comparisons ($r>0$ vs.\ $r=0$), and multi-seed Phase 1 retraining as valuable future extensions. Fourth, while validation-only temperature scaling cuts unseen balanced ECE from $0.074$--$0.086$ down to $0.045$--$0.050$ without touching external labels, monotonic logit scaling preserves $\tau=0$ sign decisions so uncalibrated StyleGAN1 Fake Recall remains $56.2\%$--$64.1\%$ despite $0.934$--$0.972$ ROC-AUC, and the zero-overlap FairFace audit ($n=2,869$, $1$--$15$ FPs) represents a preliminary subgroup FPR audit rather than a complete multi-class demographic fairness proof. Fifth, direct experimental benchmarking in Tables~\ref{tab:seen}--\ref{tab:fair_lat} covers three published external baselines (\texttt{CNNDetection}/\texttt{Wang2020\_128}, \texttt{Wolter2021\_128}, and \texttt{UniversalFakeDetect}) alongside three matched 439K single-layer controls and six controlled fusion variants, while recent end-to-end hybrid methods (\texttt{FAViT}, \texttt{LGF-Net}, \texttt{FreqDebias}) are positioned architecturally in Table~\ref{tab:related_comp}; unified re-implementation of additional recent hybrids under the exact 556K LOGO protocol remains future work.
+\end{enumerate}
+
+\section{Conclusion}
+We presented a decoupled facial synthetic-image detection framework uniting a strictly frozen four-layer CLIP ViT-L/14 expert (\texttt{EFFORT\_128}, $r=0$) and a GPU-accelerated three-level Haar wavelet-packet CNN (\texttt{Wolter2021\_128}) via held-out out-of-sample modality-level attention (\texttt{MHA\_128}) and lightweight modality gating (\texttt{GatedFusion}). Our primary scientific finding shows that learned layer aggregation assigns $70.46\%$ of its weight to middle ViT blocks (Blocks 11 and 17), and matched 439,222-image controls demonstrate that intermediate-block aggregation---rather than dataset scale, MLP capacity, or contrastive loss alone---cuts held-out \texttt{seen\_test} EER $4.9\times$ vs.\ a matched Block-23 MLP ($0.14\%$ vs.\ $0.69\%$; $27.0\times$ vs.\ 439K \texttt{UniversalFakeDetect}), boosts zero-shot StyleGAN1 ROC-AUC by $+0.1293$ ($0.9720$ vs.\ $0.8427$, vs.\ $0.5171$ for fine-tuned ResNet-50 \texttt{CNNDetection}), and converts $-2.88$ pp RAW$\to$JPEG $Q=85$ degradation into a $+0.85$ pp gain. Counterfactual Phase 1 epoch-selection verification confirms mathematically identical specialist checkpoints without \texttt{seen\_test}, and held-out fusion achieves $99.87\%$--$99.91\%$ accuracy ($0.06\%$--$0.07\%$ EER) identically on the strictly zero-overlap \texttt{seen\_test\_clean} split ($n=11,099$) as well as $99.79\%$--$99.83\%$ balanced accuracy on native PNG-only controls. As a complementary engineering contribution across the six evaluated held-out/unseen generators paired against a shared 1,000-image LFW authentic reference under JPEG $Q=85$, compact 42K \texttt{GatedFusion} ($95.14\%$) matches static 107K \texttt{Fusion\_128} ($95.17\%$), while \texttt{MHA\_128} ($94.93\%$) leads uncalibrated class-balanced ECE ($0.0755$, reduced to $0.0482$ via validation-only temperature scaling) and Fisher separability ($5.57$), with non-overlapping external bootstrap 95\% CIs confirming fusion gains on \texttt{DiffFace} and over \texttt{LateEnsemble}. In our preliminary zero-overlap FairFace authentic-cohort audit ($n=2,869$), fusion reduces measured racial FPR disparity by $72\%$ relative to standalone CLIP, and asynchronous pre-resized batch-1 GPU profiling (excluding disk I/O and face detection) verifies $29.65$ FPS ($33.73\,$ms) on NVIDIA L4 and $14.6$ FPS ($68.54\,$ms) on Tesla T4.
+
+\section*{Declaration of Competing Interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Funding}
+This research did not receive any specific grant from funding agencies in the public, commercial, or not-for-profit sectors.
+
+\section*{Declaration of Generative AI and AI-Assisted Technologies in the Writing Process}
+During the preparation of this work, the authors used generative AI tools solely to assist with language polishing, formatting checks, and LaTeX manuscript editing. After using these tools, the authors reviewed and edited all content as needed and take full responsibility for the scientific integrity and accuracy of the published article.
+
+\section*{Data and Code Availability}
+All datasets analyzed in this study are publicly available through Zenodo (\url{https://doi.org/10.5281/zenodo.10865300} and \url{https://doi.org/10.5281/zenodo.10865065}) and the official public releases of FairFace, CelebA, FFHQ-256, UTKFace, LFW, and 140k Real-and-Fake Faces. Complete PyTorch source code, multi-layer CLIP hooks, near-exact capacity-matched ablation heads, held-out evaluation scripts, and verified JSON metric logs will be made publicly available upon acceptance (anonymized code and metric artifacts are available to reviewers upon editorial request).
+\section*{Ethical Statement}
+This study uses publicly available academic facial benchmark datasets (FairFace, CelebA, FFHQ-256, UTKFace, LFW, Zenodo DiffFace distributions, and 140k Real-and-Fake Faces) strictly for non-commercial digital-forensics research in accordance with their respective dataset licenses and terms of use. No new human subjects were recruited, no new biometric or personally identifiable data were collected, and all analyses evaluate aggregate forensic detection performance without attempting individual identification; accordingly, institutional human-subjects review was not required.
+
+\begin{thebibliography}{99}
+\bibitem{ho2020ddpm} J. Ho, A. Jain, P. Abbeel, Denoising diffusion probabilistic models, Adv. Neural Inf. Process. Syst. 33 (2020) 6840--6851.
+\bibitem{dhariwal2021adm} P. Dhariwal, A. Nichol, Diffusion models beat GANs on image synthesis, Adv. Neural Inf. Process. Syst. 34 (2021) 8780--8794.
+\bibitem{song2021ddim} J. Song, C. Meng, S. Ermon, Denoising diffusion implicit models, in: Proc. ICLR, 2021.
+\bibitem{rombach2022ldm} R. Rombach, A. Blattmann, D. Lorenz, P. Esser, B. Ommer, High-resolution image synthesis with latent diffusion models, in: Proc. IEEE/CVF CVPR, 2022, pp. 10684--10695.
+\bibitem{podell2024sdxl} D. Podell, Z. English, K. Lacey, A. Blattmann, T. Dockhorn, J. M\"{u}ller, J. Penna, R. Rombach, SDXL: Improving latent diffusion models for high-resolution image synthesis, in: Proc. ICLR, 2024.
+\bibitem{kawar2023imagic} B. Kawar, S. Zada, O. Lang, O. Tov, H. Chang, T. Dekel, I. Mosseri, M. Irani, Imagic: Text-based real image editing with diffusion models, in: Proc. IEEE/CVF CVPR, 2023, pp. 6007--6017.
+\bibitem{zhao2023diffswap} W. Zhao, Y. Rao, W. Shi, Z. Liu, J. Zhou, J. Lu, DiffSwap: High-fidelity and controllable face swapping via 3D-aware masked diffusion, in: Proc. IEEE/CVF CVPR, 2023, pp. 8568--8577.
+\bibitem{kim2025diffface} K. Kim, Y. Kim, S. Cho, J. Seo, J. Nam, K. Lee, S. Kim, K. Lee, DiffFace: Diffusion-based face swapping with facial guidance, Pattern Recognit. 163 (2025) 111451.
+\bibitem{karras2019stylegan} T. Karras, S. Laine, T. Aila, A style-based generator architecture for generative adversarial networks, in: Proc. IEEE/CVF CVPR, 2019, pp. 4401--4410.
+\bibitem{rossler2019ffpp} A. R\"{o}ssler, D. Cozzolino, L. Verdoliva, C. Riess, J. Thies, M. Nie{\ss}ner, FaceForensics++: Learning to detect manipulated facial images, in: Proc. IEEE/CVF ICCV, 2019, pp. 1--11.
+\bibitem{wang2020cnndetection} S.-Y. Wang, O. Wang, R. Zhang, A. Owens, A. A. Efros, CNN-generated images are surprisingly easy to spot\dots for now, in: Proc. IEEE/CVF CVPR, 2020, pp. 8695--8704.
+\bibitem{ricker2024diffusion} J. Ricker, S. Damm, T. Holz, A. Fischer, Towards the detection of diffusion model deepfakes, in: Proc. VISIGRAPP, 2024, pp. 447--458.
+\bibitem{ojha2023ufd} U. Ojha, Y. Li, Y. J. Lee, Towards universal fake image detectors that generalize across generative models, in: Proc. IEEE/CVF CVPR, 2023, pp. 24480--24489.
+\bibitem{radford2021clip} A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal, et al., Learning transferable visual models from natural language supervision, in: Proc. ICML, 2021, pp. 8748--8763.
+\bibitem{koutlis2024rine} C. Koutlis, S. Papadopoulos, Leveraging representations from intermediate encoder-blocks for synthetic image detection, in: Proc. ECCV, 2024, pp. 394--411.
+\bibitem{wolter2022wavelet} M. Wolter, F. Blanke, R. Heese, J. Garcke, Wavelet-packets for deepfake image analysis and detection, Mach. Learn. 111 (2022) 4295--4327.
+\bibitem{afchar2018mesonet} D. Afchar, V. Nozick, J. Yamagishi, I. Echizen, MesoNet: A compact facial video forgery detection network, in: Proc. IEEE WIFS, 2018, pp. 1--7.
+\bibitem{chen2024drct} B. Chen, J. Zeng, J. Yang, R. Yang, DRCT: Diffusion reconstruction contrastive training towards universal detection of diffusion generated images, in: Proc. ICML, 2024.
+\bibitem{yan2025effort} Z. Yan, J. Wang, P. Jin, K.-Y. Zhang, C. Liu, S. Chen, T. Yao, S. Ding, B. Wu, L. Yuan, Orthogonal subspace decomposition for generalizable AI-generated image detection, in: Proc. ICML, 2025.
+\bibitem{ye2024decoupling} W. Ye, X. He, F. Ding, Decoupling forgery semantics for generalizable deepfake detection, arXiv preprint arXiv:2406.09739 (2024).
+\bibitem{yan2023ucf} Z. Yan, Y. Zhang, Y. Fan, B. Wu, UCF: Uncovering common features for generalizable deepfake detection, in: Proc. IEEE/CVF ICCV, 2023, pp. 22412--22423.
+\bibitem{frank2020leveraging} J. Frank, T. Eisenhofer, L. Sch\"{o}nherr, A. Fischer, D. Kolossa, T. Holz, Leveraging frequency analysis for deep fake image recognition, in: Proc. ICML, 2020, pp. 3247--3258.
+\bibitem{alkishri2026favit} W. Alkishri, S. Kamal, J. Yousif, Deepfake detection via frequency-aware Vision Transformer and bidirectional cross-attention fusion with post-processing robustness, Information 17 (9) (2026) 819, \url{https://doi.org/10.3390/info17090819}.
+\bibitem{pandey2026lgfnet} M. Pandey, D. Koundal, S. Kumar, LGF-Net: A spatial-frequency deepfake detection network with learnable Gabor filters and gated cross-modal fusion, Discov. Comput. 29 (2026) 634, \url{https://doi.org/10.1007/s10791-026-10548-5}.
+\bibitem{kashiani2025freqdebias} H. Kashiani, N. A. Talemi, F. Afghah, FreqDebias: Towards generalizable deepfake detection via consistency-driven frequency debiasing, in: Proc. IEEE/CVF CVPR, 2025, pp. 8775--8785, \url{https://doi.org/10.1109/CVPR52734.2025.00820}.
+\bibitem{karkkainen2021fairface} K. Karkkainen, J. Joo, FairFace: Face attribute dataset for balanced race, gender, and age for bias measurement and mitigation, in: Proc. IEEE/CVF WACV, 2021, pp. 1548--1558.
+\bibitem{liu2015celeba} Z. Liu, P. Luo, X. Wang, X. Tang, Deep learning face attributes in the wild, in: Proc. IEEE ICCV, 2015, pp. 3730--3738.
+\bibitem{zhang2017utkface} Z. Zhang, Y. Song, H. Qi, Age progression/regression by conditional adversarial autoencoder, in: Proc. IEEE/CVF CVPR, 2017, pp. 5810--5818.
+\bibitem{chen2024diffface1} Z. Chen, DiffFace - part1 [Data set], Zenodo (2024), \url{https://doi.org/10.5281/zenodo.10865300}.
+\bibitem{chen2024diffface2} Z. Chen, DiffFace - part2 [Data set], Zenodo (2024), \url{https://doi.org/10.5281/zenodo.10865065}.
+\bibitem{huang2008lfw} G. B. Huang, M. Mattar, T. Berg, E. Learned-Miller, Labeled Faces in the Wild: A database for studying face recognition in unconstrained environments, in: Workshop on Faces in `Real-Life' Images, ECCV, 2008.
+\bibitem{xhlulu2020faces140k} xhlulu, 140k Real and Fake Faces [Data set], Kaggle (FFHQ and StyleGAN1 facial benchmark), 2020, \url{https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces}.
+\bibitem{midjourney2023} Midjourney Inc., Midjourney Text-to-Image Generative Model (v5/v6), 2023--2024, \url{https://www.midjourney.com}.
+\end{thebibliography}
+
+\end{document}
